@@ -7,7 +7,10 @@ from arbiter.config import DEFAULT_CONFIG_PATH, Settings, load_settings
 
 
 def test_project_config_matches_defaults():
-    assert load_settings(DEFAULT_CONFIG_PATH) == Settings()
+    # config.yaml holds the spec's defaults plus the user's Walmart list URL
+    s = load_settings(DEFAULT_CONFIG_PATH)
+    assert s.model_copy(update={"walmart": Settings().walmart}) == Settings()
+    assert s.walmart.list_url.startswith("https://www.walmart.com/lists/")
 
 
 def test_values_are_exact_decimals():

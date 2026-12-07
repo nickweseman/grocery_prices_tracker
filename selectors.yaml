@@ -1,0 +1,97 @@
+# Page selectors and text patterns for each store.
+# Edit here when a site changes its layout; no code changes needed.
+# Each field lists CSS selectors tried in order; the first that matches wins.
+
+amazon:
+  home_url: "https://www.amazon.com/"
+  product_url: "https://www.amazon.com/dp/{asin}"
+  # Shown once the page has loaded enough to read.
+  wait_for:
+    - "#corePrice_feature_div"
+    - "#corePriceDisplay_desktop_feature_div"
+    - "#apex_desktop"
+    - "#availability"
+    - "#outOfStock"
+    - "#snsAccordionRowMiddle"
+  account: ["#nav-link-accountList-nav-line-1"]
+  signed_out_text: ["hello, sign in"]
+  location: ["#glow-ingress-line2", "#nav-global-location-slot"]
+  title: ["#productTitle"]
+  # When a page offers both a grocery-delivery offer and a shipped offer, list a selector
+  # for the grocery offer's container here; prices are then read inside it.
+  # (Prime Today / Amazon Grocery pages checked 2026-12-07 show a single offer.)
+  grocery_offer: []
+  # Price to pay. Skips the strike-through "Typical/List price" (.a-text-price) and the
+  # per-unit price (.pricePerUnit), which sit in the same block.
+  price:
+    - "#apex-pricetopay-accessibility-label"
+    - "#corePrice_feature_div .a-price:not(.a-text-price):not(.pricePerUnit .a-price) .a-offscreen"
+    - "#corePriceDisplay_desktop_feature_div .a-price:not(.a-text-price):not(.pricePerUnit .a-price) .a-offscreen"
+    - "#apex_desktop .a-price:not(.a-text-price):not(.pricePerUnit .a-price) .a-offscreen"
+    - "#newAccordionRow_0 .a-price:not(.a-text-price) .a-offscreen"
+    - "#oneTimeBuyBox .a-price:not(.a-text-price) .a-offscreen"
+    - "#price_inside_buybox"
+  sns_container: ["#snsAccordionRowMiddle", "#sns-accordion-row", "#snsBuyBox", "[id^='snsAccordionRow']"]
+  sns_price:
+    - "#sns-base-price .a-offscreen"
+    - "#sns-base-price"
+    - "#snsAccordionRowMiddle .a-price .a-offscreen"
+    - "#subscriptionPrice .a-offscreen"
+    - "#sns-tiered-price .a-offscreen"
+  coupon:
+    - "#promoPriceBlockMessage_feature_div"
+    - "#couponBadgeRegularVpc"
+    - "[id^='couponText']"
+    - "#vpcButton"
+    - ".couponLabelText"
+  availability: ["#availability", "#outOfStock"]
+  unavailable_text: ["currently unavailable", "out of stock", "not available", "temporarily unavailable"]
+  sold_by:
+    - "#merchantInfoFeature_feature_div .offer-display-feature-text-message"
+    - "#sellerProfileTriggerId"
+    - "#merchant-info"
+    - "#tabular-buybox"
+  size:
+    - "#variation_size_name .selection"
+    - "#inline-twister-expanded-dimension-text-size_name"
+    - ".po-size .po-break-word"
+    - ".po-item_volume .po-break-word"
+    - ".po-net_content .po-break-word"
+    - ".po-item_weight .po-break-word"
+    - ".po-unit_count .po-break-word"
+  challenge:
+    captcha_url: ["/errors/validatecaptcha", "/captcha"]
+    captcha_text:
+      - "enter the characters you see below"
+      - "sorry, we just need to make sure you're not a robot"
+      - "type the characters you see in this image"
+    signin_url: ["/ap/signin"]
+    signin_text: []
+
+walmart:
+  home_url: "https://www.walmart.com/"
+  product_url: "https://www.walmart.com/ip/{item_id}"
+  wait_for:
+    - "script#__NEXT_DATA__"
+    - "[itemprop='price']"
+    - "[data-testid='price-wrap']"
+  account: ["[data-automation-id='headerSignIn']", "[data-testid='header-account']", "[link-identifier='Account']"]
+  signed_out_text: ["sign in"]
+  location: ["[data-automation-id='fulfillment-address']", "[data-testid='fulfillment-intent-banner']"]
+  title: ["h1#main-title", "h1[itemprop='name']", "h1"]
+  next_data: "script#__NEXT_DATA__"
+  price:
+    - "[itemprop='price']"
+    - "[data-testid='price-wrap'] [itemprop='price']"
+    - "[data-automation-id='product-price'] span"
+  availability: ["[data-testid='add-to-cart-section']", "[data-automation-id='atc']"]
+  unavailable_text: ["out of stock", "not available", "unavailable"]
+  sold_by: ["[data-testid='product-seller-info']", "[data-automation-id='seller-name']"]
+  size: ["[data-testid='variant-group-size'] .w_iUH7", "[data-testid='variant-tile-chip-selected']"]
+  walmart_cash: ["[data-testid='walmart-cash-banner']", "[data-testid*='walmart-cash' i]"]
+  coupon: ["[data-testid='coupon-badge']", "[data-testid*='coupon' i]"]
+  challenge:
+    captcha_url: ["/blocked"]
+    captcha_text: ["robot or human", "press & hold", "press and hold", "activate and hold the button"]
+    signin_url: ["/account/login"]
+    signin_text: []

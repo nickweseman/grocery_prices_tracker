@@ -1,0 +1,408 @@
+"""The price-check job: read every in-scope item at each store and save observations.
+
+One store at a time, one tab, items in random order. One bad page never stops a run.
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import time
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Callable, Iterable, Protocol
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from arbiter.browser.pacing import PageCapReached, Pacer
+from arbiter.config import DATA_DIR, Settings
+from arbiter.db.models import Item, Observation, Run, utcnow
+from arbiter.pricing.units import UnitError, parse_size_text
+from arbiter.runlog import RunLog
+from arbiter.stores.base import Blocked, Offer, SignedOut
+
+# Walmart first: its bot check is the strictest, so it gets the freshest browser session.
+STORES = ("walmart", "amazon")
+RUN_TIMEOUT_SEC = 60 * 60
+DRIFT_THRESHOLD = 0.30
+SIZE_TOLERANCE = Decimal("0.01")
+
+
+class Adapter(Protocol):
+    store: str
+    page: object
+
+    def get_offer(self, item: Item) -> Offer: ...
+
+
+@dataclass
+class StoreResult:
+    store: str
+    status: str = "ok"  # ok | blocked | signed_out | page_cap | timed_out
+    message: str | None = None
+    read: int = 0
+    unavailable: int = 0
+    failed: int = 0
+    skipped: int = 0
+    pages: int = 0
+    location: str | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RunResult:
+    run_id: int
+    status: str
+    stores: list[StoreResult]
+    error_summary: str | None
+
+
+def delivery_zip(text: str | None) -> str | None:
+    """Only the ZIP code of the delivery address is kept; the street address is never logged."""
+    zips = re.findall(r"(?<!\d)(\d{5})(?!\d)", text or "")
+    return zips[-1] if zips else None
+
+
+def size_warnings(item: Item, store: str, raw: str | None) -> list[str]:
+    """Compare the size shown on the page with the catalog size."""
+    if not raw:
+        return ["size not shown on page"]
+    try:
+        page_size = parse_size_text(raw)
+    except UnitError:
+        return [f"size not understood: {raw[:60]!r}"]
+    cat_value = item.amazon_size if store == "amazon" else item.walmart_size
+    if page_size.unit != item.size_unit:
+        return [f"page unit {page_size.unit} differs from catalog unit {item.size_unit}"]
+    if abs(page_size.value - cat_value) > cat_value * SIZE_TOLERANCE:
+        return [f"page size {page_size.value} {page_size.unit} differs from catalog {cat_value}"]
+    return []
+
+
+def _observation(run_id: int, item: Item, store: str, offer: Offer | None, warnings: list[str]) -> Observation:
+    o = offer
+    return Observation(
+        run_id=run_id,
+        item_id=item.id,
+        store=store,
+        available=bool(o and o.available),
+        list_price=o.list_price if o else None,
+        sns_price=o.sns_price if o else None,
+        coupon_type=o.coupon_type if o else None,
+        coupon_value=o.coupon_value if o else None,
+        coupon_applies_to_sns=o.coupon_applies_to_sns if o else None,
+        walmart_cash=o.walmart_cash if o else None,
+        sold_by=o.sold_by if o else None,
+        raw_size_text=o.raw_size_text if o else None,
+        scraped_at=utcnow(),
+        parse_warnings=json.dumps(warnings) if warnings else None,
+    )
+
+
+class DebugSaver:
+    """Saves a screenshot and the page HTML to data/debug/<run-id>/."""
+
+    def __init__(self, root: Path | None, save_all: bool = False):
+        self.root = root
+        self.save_all = save_all
+
+    def save(self, page, name: str, screenshot: bool = True) -> None:
+        if self.root is None or page is None:
+            return
+        try:
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / f"{name}.html").write_text(page.content(), encoding="utf-8")
+            if screenshot:
+                page.screenshot(path=str(self.root / f"{name}.png"), full_page=False)
+        except Exception:
+            pass  # debugging aids must never break a run
+
+
+def check_store(
+    session: Session,
+    run_id: int,
+    adapter: Adapter,
+    items: list[Item],
+    pacer: Pacer,
+    log: RunLog,
+    debug: DebugSaver,
+    deadline: float,
+    clock: Callable[[], float] = time.monotonic,
+    location_reader: Callable[[object], str | None] | None = None,
+) -> StoreResult:
+    store = adapter.store
+    res = StoreResult(store)
+    attempted = 0
+
+    def skip_rest(rest: Iterable[Item], reason: str) -> None:
+        for it in rest:
+            session.add(_observation(run_id, it, store, None, [reason]))
+            res.skipped += 1
+
+    for idx, item in enumerate(items):
+        if clock() > deadline:
+            res.status, res.message = "timed_out", "run exceeded 60 minutes"
+            skip_rest(items[idx:], "skipped: run timed out")
+            break
+        tries = 0
+        stop = False
+        while True:
+            try:
+                pacer.before_page()
+            except PageCapReached as e:
+                res.status, res.message = "page_cap", str(e)
+                skip_rest(items[idx:], "skipped: page cap reached")
+                stop = True
+                break
+            try:
+                offer = adapter.get_offer(item)
+            except Blocked as e:
+                debug.save(adapter.page, f"{store}-item{item.id}-blocked")
+                res.status, res.message = "blocked", str(e)
+                log.event("store_blocked", store=store, item_id=item.id, reason=str(e))
+                skip_rest(items[idx:], "blocked")
+                stop = True
+                break
+            except SignedOut as e:
+                debug.save(adapter.page, f"{store}-item{item.id}-signed-out")
+                res.status, res.message = "signed_out", str(e)
+                log.event("store_signed_out", store=store, item_id=item.id, reason=str(e))
+                skip_rest(items[idx:], "signed out")
+                stop = True
+                break
+            except Exception as e:  # parse failures, timeouts, anything per-item
+                tries += 1
+                debug.save(adapter.page, f"{store}-item{item.id}-try{tries}")
+                log.event("item_failed", store=store, item_id=item.id, attempt=tries,
+                          error=f"{type(e).__name__}: {e}"[:300])
+                if tries < 2:
+                    continue
+                attempted += 1
+                res.failed += 1
+                session.add(_observation(run_id, item, store, None, [f"parse failed: {type(e).__name__}: {e}"[:300]]))
+                break
+            else:
+                attempted += 1
+                if debug.save_all:
+                    debug.save(adapter.page, f"pages/{store}-item{item.id}", screenshot=False)
+                if res.location is None and location_reader is not None:
+                    try:
+                        res.location = delivery_zip(location_reader(adapter.page))
+                        log.event("store_location", store=store, zip=res.location)
+                    except Exception:
+                        pass
+                warnings = list(offer.warnings)
+                if offer.available:
+                    warnings += size_warnings(item, store, offer.raw_size_text)
+                    res.read += 1
+                else:
+                    res.unavailable += 1
+                session.add(_observation(run_id, item, store, offer, warnings))
+                log.event("item_read", store=store, item_id=item.id, available=offer.available,
+                          list_price=offer.list_price, sns_price=offer.sns_price,
+                          coupon=[offer.coupon_type, offer.coupon_value], walmart_cash=offer.walmart_cash,
+                          size=offer.raw_size_text, warnings=warnings)
+                break
+        session.commit()
+        if stop:
+            break
+
+    res.pages = pacer.pages
+    if attempted >= 3 and res.failed / attempted > DRIFT_THRESHOLD:
+        res.warnings.append(f"{store.title()} layout may have changed: {res.failed} of {attempted} items failed to parse")
+    session.commit()
+    return res
+
+
+def check_store_list(
+    session: Session,
+    run_id: int,
+    adapter,
+    items: list[Item],
+    pacer: Pacer,
+    log: RunLog,
+    debug: DebugSaver,
+) -> StoreResult:
+    """Read every item from one list page (Walmart). One retry on a parse failure."""
+    store = adapter.store
+    res = StoreResult(store)
+
+    def mark_all(reason: str) -> None:
+        for it in items:
+            session.add(_observation(run_id, it, store, None, [reason]))
+        res.skipped = len(items)
+
+    read = None
+    for attempt in (1, 2):
+        try:
+            pacer.before_page()
+        except PageCapReached as e:
+            res.status, res.message = "page_cap", str(e)
+            mark_all("skipped: page cap reached")
+            break
+        try:
+            read = adapter.read_list()
+            break
+        except Blocked as e:
+            debug.save(adapter.page, f"{store}-list-blocked")
+            res.status, res.message = "blocked", str(e)
+            log.event("store_blocked", store=store, reason=str(e))
+            mark_all("blocked")
+            break
+        except SignedOut as e:
+            debug.save(adapter.page, f"{store}-list-signed-out")
+            res.status, res.message = "signed_out", str(e)
+            log.event("store_signed_out", store=store, reason=str(e))
+            mark_all("signed out")
+            break
+        except Exception as e:
+            debug.save(adapter.page, f"{store}-list-try{attempt}")
+            log.event("list_failed", store=store, attempt=attempt, error=f"{type(e).__name__}: {e}"[:300])
+            if attempt == 2:
+                res.failed = len(items)
+                res.warnings.append(f"{store.title()} list page could not be read: {type(e).__name__}: {e}"[:200])
+                for it in items:
+                    session.add(_observation(run_id, it, store, None, [f"parse failed: {type(e).__name__}: {e}"[:300]]))
+
+    if read is not None:
+        if debug.save_all:
+            debug.save(adapter.page, f"pages/{store}-list", screenshot=False)
+        res.warnings += read.warnings
+        missing = 0
+        for it in items:
+            offer = read.offers.get(it.walmart_item_id)
+            if offer is None:
+                missing += 1
+                res.failed += 1
+                session.add(_observation(run_id, it, store, None, ["not on the Walmart list: add it to the list on walmart.com"]))
+                continue
+            warnings = list(offer.warnings)
+            if offer.available:
+                warnings += size_warnings(it, store, offer.raw_size_text)
+                res.read += 1
+            else:
+                res.unavailable += 1
+            session.add(_observation(run_id, it, store, offer, warnings))
+            log.event("item_read", store=store, item_id=it.id, available=offer.available,
+                      list_price=offer.list_price, walmart_cash=offer.walmart_cash,
+                      size=offer.raw_size_text, warnings=warnings)
+        if missing:
+            res.warnings.append(f"{missing} tracked item(s) are not on the Walmart list")
+        tracked = {it.walmart_item_id for it in items}
+        extra = sorted(set(read.offers) - tracked)
+        if extra:
+            log.event("list_extra_items", store=store, walmart_item_ids=extra)
+    res.pages = pacer.pages
+    session.commit()
+    return res
+
+
+STATUS_MESSAGES = {
+    "blocked": "{Store} blocked by a bot check; clear it in the browser profile and re-run {store}",
+    "signed_out": "{Store} is signed out; run `arbiter login`",
+    "page_cap": "{Store} hit the page cap; some items were skipped",
+    "timed_out": "{Store} stopped: run exceeded 60 minutes",
+}
+
+
+def summarize(results: list[StoreResult]) -> tuple[str, str | None]:
+    msgs: list[str] = []
+    for r in results:
+        if r.status != "ok":
+            msgs.append(STATUS_MESSAGES[r.status].format(Store=r.store.title(), store=r.store))
+        msgs += r.warnings
+        if r.failed:
+            msgs.append(f"{r.store.title()}: {r.failed} item(s) failed to parse")
+    if any(r.status == "timed_out" for r in results):
+        status = "timed_out"
+    elif any(r.status != "ok" for r in results):
+        status = "partial"
+    else:
+        status = "completed"
+    return status, "; ".join(msgs) or None
+
+
+def select_items(session: Session, item_ids: list[int] | None) -> list[Item]:
+    q = select(Item).order_by(Item.id)
+    if item_ids:
+        q = q.where(Item.id.in_(item_ids))
+    else:
+        q = q.where(Item.active.is_(True))
+    return list(session.scalars(q))
+
+
+def run_price_check(
+    session: Session,
+    settings: Settings,
+    selectors: dict,
+    *,
+    stores: Iterable[str] = STORES,
+    item_ids: list[int] | None = None,
+    trigger: str = "manual",
+    headless: bool | None = None,
+    save_html: bool = False,
+    data_dir: Path = DATA_DIR,
+    echo=None,
+) -> RunResult:
+    """Open the browser profile and check each store in turn. Caller holds the RunLock."""
+    from arbiter.browser.profile import open_profile
+    from arbiter.stores.amazon import AmazonAdapter
+    from arbiter.stores.common import location_text
+    from arbiter.stores.walmart import WalmartAdapter
+    from arbiter.stores.walmart_list import WalmartListAdapter
+
+    items = select_items(session, item_ids)
+    run = Run(trigger=trigger, status="running")
+    session.add(run)
+    session.commit()
+    log = RunLog(data_dir / "logs" / f"run-{run.id}.jsonl", echo=echo)
+    debug = DebugSaver(data_dir / "debug" / str(run.id), save_all=save_html)
+    log.event("run_started", run_id=run.id, trigger=trigger, items=[i.id for i in items], stores=list(stores))
+    deadline = time.monotonic() + RUN_TIMEOUT_SEC
+    rng = random.Random()
+    results: list[StoreResult] = []
+    adapters = {"amazon": AmazonAdapter, "walmart": WalmartAdapter}
+
+    try:
+        with open_profile(settings.browser, headless=headless) as ctx:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            for store in stores:
+                sel = selectors[store]
+                order = items[:]
+                rng.shuffle(order)
+                if store == "walmart" and settings.walmart.list_url:
+                    log.event("store_started", store=store, mode="list")
+                    r = check_store_list(
+                        session, run.id, WalmartListAdapter(page, sel, settings.walmart.list_url, rng),
+                        items, Pacer(settings.browser, rng), log, debug,
+                    )
+                    if r.status == "ok":
+                        r.location = delivery_zip(location_text(page, sel))
+                        log.event("store_location", store=store, zip=r.location)
+                else:
+                    log.event("store_started", store=store, order=[i.id for i in order])
+                    r = check_store(
+                        session, run.id, adapters[store](page, sel, rng), order,
+                        Pacer(settings.browser, rng), log, debug, deadline,
+                        location_reader=lambda p, s=sel: location_text(p, s),
+                    )
+                log.event("store_finished", store=store, status=r.status, read=r.read,
+                          unavailable=r.unavailable, failed=r.failed, skipped=r.skipped, pages=r.pages)
+                results.append(r)
+                if r.status == "timed_out":
+                    break
+        run.status, run.error_summary = summarize(results)
+    except Exception as e:
+        session.rollback()
+        run.status = "failed"
+        run.error_summary = f"{type(e).__name__}: {e}"[:500]
+        log.event("run_failed", error=run.error_summary)
+        raise
+    finally:
+        run.finished_at = utcnow()
+        session.add(run)
+        session.commit()
+        log.event("run_finished", run_id=run.id, status=run.status, error_summary=run.error_summary)
+    return RunResult(run.id, run.status, results, run.error_summary)

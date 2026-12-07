@@ -123,6 +123,12 @@ class Sanity(_Section):
     _dec = field_validator("*", mode="before")(_to_decimal)
 
 
+class Walmart(_Section):
+    # One Walmart List holding every tracked item. When set, Walmart prices are read from
+    # this single page instead of one product page per item (which Walmart's bot check blocks).
+    list_url: str | None = Field(None, pattern=r"^https://www\.walmart\.com/lists/")
+
+
 class Settings(_Section):
     cashback: Cashback = Cashback()
     minimums: Minimums = Minimums()
@@ -133,6 +139,7 @@ class Settings(_Section):
     schedule: Schedule = Schedule()
     web: Web = Web()
     sanity: Sanity = Sanity()
+    walmart: Walmart = Walmart()
 
 
 def load_settings(path: Path | str | None = None) -> Settings:

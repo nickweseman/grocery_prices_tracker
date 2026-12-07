@@ -73,6 +73,8 @@ Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multi
 
 The user exports or copies the Walmart Reorder list, finds the matching Amazon ASIN for each, and imports the CSV. Expected size: up to roughly 40 items.
 
+Every tracked item must also be on the user's Walmart List (see Price collection); an item missing from the list is recorded as "not on the Walmart list" for that run.
+
 ## Price collection and bot-detection strategy
 
 Prices are read by driving a real, headed Microsoft Edge (or Chrome) window through Playwright, using a dedicated persistent browser profile that the user has signed into Amazon and Walmart once. Because grocery prices are local, both sessions must be signed in with the user's delivery address selected; every page read happens in that context.
@@ -82,27 +84,30 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 - Playwright `launch_persistent_context` with `channel="msedge"` and `user_data_dir=data/browser-profile`, a profile used only by this app.
 - Headed by default; `--headless` flag exists but is off. Normal window size (e.g. 1400×900), real locale `en-US`, timezone `America/Chicago`.
 - No stealth plugins, spoofed user agents or fingerprint tricks: the profile is a genuine, long-lived, signed-in browser, which is the main defense.
-- A `login` command opens the profile and waits while the user signs in to both sites and sets the delivery address. Sessions are expected to last weeks.
+- A `login` command opens the profile in an ordinary Edge window (started directly, not under Playwright automation) and waits until the user closes it. The user signs in to both sites, sets the delivery address, and clears any bot check by hand there. Sessions are expected to last weeks.
+- Playwright runs keep the browser sandbox on (`chromium_sandbox=True`).
 
 **Human-like pacing**
 
-- One store at a time, one tab, items in random order each run.
+- One store at a time, one tab, Walmart first (its bot check is the strictest, so it gets the freshest session), then Amazon; Amazon items in random order each run.
 - Random wait of 6–15 seconds between product pages, with a 30–90 second pause after every 8–12 pages.
 - Scroll the page a little and wait for the price block before reading it.
-- Hard cap per run: 60 product pages per store (about 40 items plus retries). Typical run length: 15–25 minutes.
+- Hard cap per run: 60 product pages per store (about 40 items plus retries). Typical run length: 10–15 minutes (Amazon product pages; Walmart is one list page).
 
 **Reading prices**
 
-- Each store has its own adapter module (`stores/amazon.py`, `stores/walmart.py`) exposing `get_offer(item) -> Offer`.
+- Amazon: one product page per item through `stores/amazon.py`, exposing `get_offer(item) -> Offer`.
+- Walmart: **one list page per run.** Testing on 2026-12-07 showed Walmart's bot check blocks the automated browser on the second product page every time. So the user keeps one Walmart List holding every tracked item (`walmart.list_url` in config), and `stores/walmart_list.py` reads every item's price from that single page's embedded data (`shoppingListDetails`). Items are matched by Walmart item ID. Walmart shows 20 items per list page; items the page loads itself while scrolling are picked up from its own responses, and the run warns if fewer items were read than the list holds. The per-product-page Walmart adapter (`stores/walmart.py`) remains as a fallback when no list URL is set.
 - Prefer structured data where present (embedded JSON state, `application/ld+json`), then fall back to CSS selectors. Selectors live in a config file so they can be fixed without code changes.
-- Captured per item: availability, list price, Subscribe & Save price (Amazon), coupon type and value, Walmart Cash amount, sold-by, displayed size text.
+- Captured per item: availability, list price, Subscribe & Save price (Amazon), coupon type and value, Walmart Cash amount, sold-by (Amazon only; the Walmart list does not show it), displayed size text. Amazon's price is the "price to pay", never the strike-through typical price or the per-unit price. When a page has no size field, the size is read from the product title (Walmart: from the list item's name).
+- Each read's size is checked against the catalog size; a different size or unit is recorded as a warning on that observation.
 - Amazon grocery-delivery items are read from the grocery storefront that matches the user's address; if a product page shows both a grocery-delivery offer and a regular shipped offer, the grocery offer is used.
 
 **Challenge handling**
 
 - Detect CAPTCHA, "press and hold", sign-in walls and "robot check" pages by URL and page text.
 - On detection: stop that store immediately, never attempt to solve it, mark remaining items `blocked`, and continue with the other store.
-- If a scheduled run is blocked, retry that store once 20 minutes later. If still blocked, the review screen shows a banner asking the user to open the browser profile, clear the challenge by hand, and re-run that store.
+- If a scheduled run is blocked, retry that store once 20 minutes later. If still blocked, the review screen shows a banner asking the user to open the browser profile (`arbiter login`), clear the challenge by hand, and re-run that store. A Walmart re-run is a single page, so it succeeds right after a manual clear (confirmed 2026-12-07).
 
 **Coupons**
 
@@ -349,6 +354,9 @@ web:
 
 sanity:
   max_price_jump: 0.50   # flag changes over 50% since last run
+
+walmart:
+  list_url: "https://www.walmart.com/lists/WL/<list-id>"   # one list holding every tracked item
 ```
 
 ## Errors, logging and testing
@@ -366,7 +374,8 @@ One bad page never stops a run: each item is read in isolation, failures are rec
 
 - Structured JSON logs per run in `data/logs/run-<id>.jsonl`, plus a readable summary in the Runs page.
 - On any per-item failure, save a screenshot and the page HTML to `data/debug/<run-id>/`; keep debug files for 14 days.
-- Logs never contain cookies, passwords or full account pages.
+- Logs never contain cookies, passwords or full account pages. Of the delivery address, only the ZIP code is logged.
+- Saved pages used as test fixtures are scrubbed with `tests/tools/make_fixture.py`: scripts other than JSON data removed, Walmart page data cut down to the product and list items, session/CSRF tokens and customer IDs blanked, and the user's name and address replaced. The tool refuses to write a fixture that still contains a replaced value.
 
 **Testing**
 
@@ -398,7 +407,8 @@ arbiter/
   pricing/          # net, cashback, unit, edge, tiers, history
   filler.py         # free-shipping filler planner
   browser/          # profile, pacing, challenge detection
-  stores/           # amazon.py, walmart.py adapters
+  stores/           # amazon.py, walmart_list.py (Walmart list page), walmart.py (fallback)
+  pricecheck.py     # the price-check job: stores, retries, observations
   carts.py          # cart step (clip, add, verify)
   web/              # FastAPI app, Jinja2 templates, static
   scheduler.py      # Windows Task Scheduler install/remove
@@ -424,8 +434,9 @@ The biggest risk is that either store blocks or changes its pages; the design li
 | Amazon cart-add URL works for grocery-delivery items | Simpler and sturdier than clicking buttons | Click the add-to-cart control on the product page |
 | Walmart cart-add URL works for delivery orders | Same as above | Click the add-to-cart control |
 | Whether the $25 and $35 minimums count coupons and Walmart Cash | The filler pass could under- or over-fill | Read the store's own "add $X for free delivery" message from the cart page and use it as the source of truth |
-| Walmart Cash shows on the product page before purchase | Needed for the net Walmart price | Ignore Walmart Cash and note it as a known gap |
-| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Slow pacing further; split the run into two sessions |
+| Walmart Cash and Walmart coupons show on the Walmart list page | Needed for the net Walmart price | None seen yet on the 5 test items; the list item's `rewards` and `promoDiscount` fields are read and their raw values logged as warnings so the format can be confirmed. Until then, a known gap |
+| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. If even that is blocked most mornings, read a Walmart list page the user saves by hand from a normal browser window (the list parser works on saved pages) |
+| Walmart list pages past 20 items load as the user scrolls | A 40-item list needs every item read | The run warns when fewer items were read than the list holds; otherwise split the items across two lists |
 | How long signed-in sessions last | Determines how often `arbiter login` is needed | Toast reminder when a session expires |
 
 **Terms of service**

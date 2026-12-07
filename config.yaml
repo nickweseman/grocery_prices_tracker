@@ -40,3 +40,8 @@ web:
 
 sanity:
   max_price_jump: 0.50   # flag changes over 50% since last run
+
+walmart:
+  # One Walmart List holding every tracked item; prices are read from this single page.
+  # Add each new item to this list on walmart.com as well as to the app's catalog.
+  list_url: "https://www.walmart.com/lists/WL/62c69796-bd5a-4d12-84ea-01740ed8c24f"

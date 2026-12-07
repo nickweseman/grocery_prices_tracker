@@ -1,6 +1,7 @@
-"""`arbiter` command line (Typer). Phase 1: database and item catalog commands."""
+"""`arbiter` command line (Typer)."""
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -9,7 +10,7 @@ import typer
 from pydantic import ValidationError
 
 from arbiter import items as catalog
-from arbiter.config import DEFAULT_DB_PATH
+from arbiter.config import DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
 from arbiter.db import open_session, upgrade
 
 app = typer.Typer(help="Grocery Price Arbiter", no_args_is_help=True)
@@ -193,6 +194,121 @@ def items_export(
     else:
         file.write_text(text, encoding="utf-8", newline="")
         typer.echo(f"Exported to {file}")
+
+
+def _parse_ids(text: Optional[str]) -> list[int] | None:
+    if not text:
+        return None
+    try:
+        return [int(x) for x in text.replace(" ", "").split(",") if x]
+    except ValueError:
+        _fail("--items takes item IDs separated by commas, e.g. 3,7")
+
+
+@app.command()
+def login(config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config")):
+    """Open the app's browser profile so you can sign in and set the delivery address."""
+    from arbiter.browser.profile import login as browser_login
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.stores.base import load_selectors
+
+    settings = load_settings(config)
+    sel = load_selectors()
+    typer.echo(
+        "Opening the Arbiter browser profile with Amazon and Walmart tabs.\n"
+        "  1. Sign in to Amazon and set the delivery address (top-left 'Deliver to').\n"
+        "  2. Sign in to Walmart and choose Delivery with your address.\n"
+        "  3. Close the browser window when done."
+    )
+    try:
+        with RunLock(what="login"):
+            browser_login(settings.browser, [sel["amazon"]["home_url"], sel["walmart"]["home_url"]])
+    except AlreadyRunning as e:
+        _fail(str(e))
+    typer.echo("Browser closed. Sessions are saved in the profile.")
+
+
+def _money(v) -> str:
+    return "-" if v is None else f"${v:.2f}"
+
+
+def _print_run_table(s, run_id: int) -> None:
+    from sqlalchemy import select as sa_select
+    from arbiter.db.models import Item, Observation
+
+    rows = s.execute(
+        sa_select(Observation, Item).join(Item, Item.id == Observation.item_id)
+        .where(Observation.run_id == run_id).order_by(Item.id, Observation.store)
+    ).all()
+    for obs, item in rows:
+        if not obs.available:
+            detail = "not available"
+        else:
+            parts = [f"price {_money(obs.list_price)}"]
+            if obs.sns_price is not None:
+                parts.append(f"S&S {_money(obs.sns_price)}")
+            if obs.coupon_type == "pct":
+                parts.append(f"coupon {obs.coupon_value * 100:g}%" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
+            elif obs.coupon_type == "amount":
+                parts.append(f"coupon {_money(obs.coupon_value)}" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
+            if obs.walmart_cash:
+                parts.append(f"Walmart Cash {_money(obs.walmart_cash)}")
+            parts.append(f"size {obs.raw_size_text!r}")
+            if obs.sold_by:
+                parts.append(f"sold by {obs.sold_by[:40]!r}")
+            detail = ", ".join(parts)
+        typer.echo(f"  [{item.id:>3}] {obs.store:7} {item.name[:32]:32}  {detail}")
+        if obs.parse_warnings:
+            for w in json.loads(obs.parse_warnings):
+                typer.secho(f"{'':16}! {w}", fg=typer.colors.YELLOW)
+
+
+@app.command()
+def run(
+    store: Optional[str] = typer.Option(None, "--store", help="amazon or walmart (default: both)"),
+    headless: bool = typer.Option(False, "--headless", help="Experimental: more likely to trigger bot checks"),
+    items: Optional[str] = typer.Option(None, "--items", help="Item IDs, e.g. 3,7 (default: all active)"),
+    save_html: bool = typer.Option(False, "--save-html", help="Save every product page's HTML to data/debug/<run>/pages"),
+    trigger: str = typer.Option("manual", "--trigger", hidden=True),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+):
+    """Run a price check at both stores (or one)."""
+    from arbiter.pricecheck import STORES, run_price_check
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.stores.base import load_selectors
+
+    if store is not None and store not in STORES:
+        _fail("--store must be amazon or walmart")
+    stores = [store] if store else list(STORES)
+    settings = load_settings(config)
+    sel = load_selectors()
+    ids = _parse_ids(items)
+
+    def echo(rec):
+        ev = rec["event"]
+        if ev == "item_read":
+            typer.echo(f"  {rec['store']:7} item {rec['item_id']:>3}: " + ("read" if rec["available"] else "not available"))
+        elif ev == "item_failed":
+            typer.secho(f"  {rec['store']:7} item {rec['item_id']:>3}: attempt {rec['attempt']} failed: {rec['error']}", fg=typer.colors.YELLOW)
+        elif ev in ("store_started", "store_finished", "store_blocked", "store_signed_out", "store_location"):
+            typer.echo(f"{ev.replace('_', ' ')}: " + ", ".join(f"{k}={v}" for k, v in rec.items() if k not in ("ts", "event")))
+
+    try:
+        with RunLock():
+            with open_session(db) as s:
+                result = run_price_check(
+                    s, settings, sel, stores=stores, item_ids=ids, trigger=trigger,
+                    headless=headless or None, save_html=save_html, echo=echo,
+                )
+                typer.echo(f"\nRun {result.run_id}: {result.status}")
+                if result.error_summary:
+                    typer.secho(f"  {result.error_summary}", fg=typer.colors.YELLOW)
+                _print_run_table(s, result.run_id)
+    except AlreadyRunning as e:
+        _fail(str(e))
+    if result.status not in ("completed",):
+        raise typer.Exit(2)
 
 
 if __name__ == "__main__":
