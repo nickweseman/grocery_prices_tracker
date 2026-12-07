@@ -13,15 +13,16 @@ The export contains:
 
 ## Files
 
-- `walmart-list-exporter.js` — readable, non-minified source code.
-- `README.md` — installation and usage instructions.
+- `export_walmart_list_bookmarklet.js` — readable, non-minified source code.
+- `export_walmart_list_bookmarklet-min.js` — the one-line `javascript:` bookmarklet to paste as the bookmark's URL.
+- `export_walmart_list_bookmarklet_README.md` — installation and usage instructions.
 
 ## Install the bookmarklet
 
 1. Open your browser's bookmarks manager.
 2. Create a new bookmark.
 3. Give it a name, such as **Export Walmart List**.
-4. Set its URL/location to the bookmarklet JavaScript.
+4. Set its URL/location to the contents of `export_walmart_list_bookmarklet-min.js`.
    - The bookmarklet URL must begin with `javascript:`.
    - A normal `.js` source file cannot be selected as the bookmark's URL.
 5. Save the bookmark.
@@ -84,6 +85,7 @@ than guessing.
 
 ## Development
 
-Edit `walmart-list-exporter.js`, then update the bookmarklet URL to match the
+Edit `export_walmart_list_bookmarklet.js`, then update
+`export_walmart_list_bookmarklet-min.js` and the bookmark's URL to match the
 source. The `.js` file is intentionally formatted for readability and review;
 it is not itself the bookmarklet URL.
