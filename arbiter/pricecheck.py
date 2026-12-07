@@ -300,7 +300,7 @@ def check_store_list(
 
 
 STATUS_MESSAGES = {
-    "blocked": "{Store} blocked by a bot check; clear it in the browser profile and re-run {store}",
+    "blocked": "{Store} blocked by a bot check (not solved automatically); re-run {store} later with `arbiter run --store {store}`",
     "signed_out": "{Store} is signed out; run `arbiter login`",
     "page_cap": "{Store} hit the page cap; some items were skipped",
     "timed_out": "{Store} stopped: run exceeded 60 minutes",

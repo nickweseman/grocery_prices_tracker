@@ -107,7 +107,7 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 
 - Detect CAPTCHA, "press and hold", sign-in walls and "robot check" pages by URL and page text.
 - On detection: stop that store immediately, never attempt to solve it, mark remaining items `blocked`, and continue with the other store.
-- If a scheduled run is blocked, retry that store once 20 minutes later. If still blocked, the review screen shows a banner asking the user to open the browser profile (`arbiter login`), clear the challenge by hand, and re-run that store. A Walmart re-run is a single page, so it succeeds right after a manual clear (confirmed 2026-12-07).
+- If a scheduled run is blocked, retry that store once 20 minutes later. If still blocked, the review screen shows a banner asking the user to open the browser profile (`arbiter login`), clear the challenge by hand, and re-run that store. A Walmart re-run is a single page. On 2026-12-07 one-page Walmart re-runs got through several times without the user ever seeing a press-and-hold (the user only signed in or browsed normally in between), and were blocked other times; what decides it is not known. The app must not rely on a manual visit to get automated runs past the check.
 
 **Coupons**
 
@@ -435,7 +435,7 @@ The biggest risk is that either store blocks or changes its pages; the design li
 | Walmart cart-add URL works for delivery orders | Same as above | Click the add-to-cart control |
 | Whether the $25 and $35 minimums count coupons and Walmart Cash | The filler pass could under- or over-fill | Read the store's own "add $X for free delivery" message from the cart page and use it as the source of truth |
 | Walmart Cash and Walmart coupons show on the Walmart list page | Needed for the net Walmart price | None seen yet on the 5 test items; the list item's `rewards` and `promoDiscount` fields are read and their raw values logged as warnings so the format can be confirmed. Until then, a known gap |
-| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. If even that is blocked most mornings, read a Walmart list page the user saves by hand from a normal browser window (the list parser works on saved pages) |
+| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. Measure the block rate once daily runs start (phase 5). If the list page is blocked most mornings, switch Walmart to reading a list page the user saves by hand from a normal browser window (the list parser works on saved pages) |
 | Walmart list pages past 20 items load as the user scrolls | A 40-item list needs every item read | The run warns when fewer items were read than the list holds; otherwise split the items across two lists |
 | How long signed-in sessions last | Determines how often `arbiter login` is needed | Toast reminder when a session expires |
 
