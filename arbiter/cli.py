@@ -296,6 +296,12 @@ def run(
 
     try:
         with RunLock():
+            if Path(db).exists():
+                from arbiter.backup import backup_before_run
+                try:
+                    typer.echo(f"Backed up the database to {backup_before_run(db)}")
+                except Exception as e:  # a run only adds prices, so go ahead without the backup
+                    typer.secho(f"Backup failed, running anyway: {e}", fg=typer.colors.YELLOW)
             with open_session(db) as s:
                 result = run_price_check(
                     s, settings, sel, stores=stores, item_ids=ids, trigger=trigger,

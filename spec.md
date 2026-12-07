@@ -48,6 +48,8 @@ Walmart is read locally too rather than through an AI connector: one pipeline is
 
 The catalog is a list of explicit item pairs, each tying one Amazon ASIN to one Walmart item ID; nothing is ever matched by product name. All data lives in one SQLite file, `data/arbiter.db`, accessed through SQLAlchemy with Alembic migrations.
 
+Backups (approved 2026-12-07): before each run, `arbiter run` copies the database to `data/backups/before-run-<timestamp>.db` (SQLite backup API, safe while the web app is open) and writes the items as `.csv` beside it. It keeps the newest 30 pairs and never deletes other files in that folder. If the backup fails, the run goes ahead with a warning, since a run only adds prices. The item catalog is also committed to the repo as `catalog/items.csv` (a public export the user chose to keep in git); refresh it with `arbiter items export catalog/items.csv`.
+
 **Tables**
 
 | Table | Purpose | Key columns |
@@ -58,13 +60,13 @@ The catalog is a list of explicit item pairs, each tying one Amazon ASIN to one 
 | `evaluations` | Derived result per item per run | `run_id`, `item_id`, `amazon_effective_unit`, `walmart_effective_unit`, `winner`, `winner_channel` (`cart` or `sns`), `edge_pct`, `cross_tier`, `hist_percentile`, `hist_tier`, `hist_n` |
 | `cart_plans` | What the user approved and where it went | `run_id`, `item_id`, `store`, `qty`, `source` (`approved` or `filler`), `added_ok`, `added_at`, `error` |
 
-Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. Each item has one `size_unit` for both listings, so the Add form flags listings whose pages give different units (ounces vs fluid ounces, or count vs weight) and the user picks one unit before saving. Comparisons always use the catalog sizes the user confirmed. When a run reads a size or unit from a page that differs from the catalog, the item is still compared and the difference is listed under "Needs attention" (approved 2026-12-07: product titles often mention both a count and a weight, so excluding such items would drop good comparisons).
+Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. Each item has one `size_unit` for both listings, and the user enters both sizes in that unit when adding the item. Comparisons always use the catalog sizes the user confirmed. When a run reads a size or unit from a page that differs from the catalog, the item is still compared and the difference is listed under "Needs attention" (approved 2026-12-07: product titles often mention both a count and a weight, so excluding such items would drop good comparisons).
 
 `evaluations` is keyed by (`run_id`, `item_id`) and `cart_plans` by (`run_id`, `item_id`, `store`); neither has a separate `id` column. Money, sizes and rates are stored as exact decimals.
 
 **Adding and editing items**
 
-- The Items page has an Add form: paste an Amazon URL or ASIN and a Walmart URL or item ID. The app extracts the IDs from URLs, reads the Amazon product page and the user's Walmart List page once, and pre-fills name, sizes and current prices. The item must already be on the Walmart List (approved 2026-12-07: Walmart's bot check blocks product pages, and the list is the page runs read anyway). Details can also be entered by hand.
+- The Items page has an Add form: paste an Amazon URL or ASIN and a Walmart URL or item ID. The app extracts the IDs from URLs, reads the Amazon product page once, and pre-fills the name, Amazon size and current Amazon price. Walmart is not opened: the user types the Walmart size, and the next run checks it against the Walmart List (approved 2026-12-07: Walmart's bot check blocks the automated browser even on the list page). Details can also be entered entirely by hand.
 - The user confirms or corrects the parsed sizes before saving; sizes are never trusted silently.
 - Items can be deactivated (kept with their history) or deleted (history removed after a confirm).
 - Import and export as CSV with the same columns as `items`, so the one-time setup from the Walmart Reorder tab can be done in a spreadsheet.
@@ -422,7 +424,8 @@ selectors.yaml
 pyproject.toml      # package metadata, `arbiter` entry point
 requirements.txt    # pinned dependencies for `pip install -r`
 alembic.ini         # for generating new migrations
-data/               # arbiter.db, browser-profile, logs, debug (git-ignored)
+catalog/items.csv   # committed export of the item catalog
+data/               # arbiter.db, browser-profile, logs, debug, backups (git-ignored)
 ```
 
 Target Python 3.12. Set up with `python -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements.txt`. uv is not used.
