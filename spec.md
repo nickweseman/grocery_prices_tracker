@@ -58,13 +58,13 @@ The catalog is a list of explicit item pairs, each tying one Amazon ASIN to one 
 | `evaluations` | Derived result per item per run | `run_id`, `item_id`, `amazon_effective_unit`, `walmart_effective_unit`, `winner`, `winner_channel` (`cart` or `sns`), `edge_pct`, `cross_tier`, `hist_percentile`, `hist_tier`, `hist_n` |
 | `cart_plans` | What the user approved and where it went | `run_id`, `item_id`, `store`, `qty`, `source` (`approved` or `filler`), `added_ok`, `added_at`, `error` |
 
-Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. When the two listings use different units (ounces vs fluid ounces, or count vs weight), the item is flagged `unit_mismatch` and excluded from automatic comparison until the user fixes the sizes.
+Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. Each item has one `size_unit` for both listings, so the Add form flags listings whose pages give different units (ounces vs fluid ounces, or count vs weight) and the user picks one unit before saving. Comparisons always use the catalog sizes the user confirmed. When a run reads a size or unit from a page that differs from the catalog, the item is still compared and the difference is listed under "Needs attention" (approved 2026-12-07: product titles often mention both a count and a weight, so excluding such items would drop good comparisons).
 
 `evaluations` is keyed by (`run_id`, `item_id`) and `cart_plans` by (`run_id`, `item_id`, `store`); neither has a separate `id` column. Money, sizes and rates are stored as exact decimals.
 
 **Adding and editing items**
 
-- The Items page has an Add form: paste an Amazon URL or ASIN and a Walmart URL or item ID. The app extracts the IDs from URLs, fetches both product pages once, and pre-fills name, sizes and current prices.
+- The Items page has an Add form: paste an Amazon URL or ASIN and a Walmart URL or item ID. The app extracts the IDs from URLs, reads the Amazon product page and the user's Walmart List page once, and pre-fills name, sizes and current prices. The item must already be on the Walmart List (approved 2026-12-07: Walmart's bot check blocks product pages, and the list is the page runs read anyway). Details can also be entered by hand.
 - The user confirms or corrects the parsed sizes before saving; sizes are never trusted silently.
 - Items can be deactivated (kept with their history) or deleted (history removed after a confirm).
 - Import and export as CSV with the same columns as `items`, so the one-time setup from the Walmart Reorder tab can be done in a spreadsheet.
@@ -158,7 +158,7 @@ When both listings have the same size, this reduces to comparing effective price
 
 - Sales tax is ignored: both stores tax the same base at the same Houston rate, so it scales both sides equally.
 - Delivery fees and tips are ignored; they are paid separately.
-- If one store is unavailable, out of stock or blocked, the other wins by default, edge is shown as "only option", and the cross-store tier is Neutral.
+- If one store is unavailable, out of stock, blocked or not checked in this run (`--store`), the other wins by default, edge is shown as "only option", and the cross-store tier is Neutral.
 - If both are unavailable, the item is listed under "Not available today".
 - All money math uses Python `Decimal`; unit prices are kept to 4 decimal places of a cent and displayed as ¢/oz (or ¢/ct) to 2 decimals.
 - S&S winners appear in the review screen with a "Subscribe & Save" badge and are not added to the cart; they also do not count toward the $25 Amazon minimum.
@@ -272,6 +272,7 @@ The price check runs daily at 6:00 AM through Windows Task Scheduler and can be 
 | `arbiter login` | Opens the dedicated browser profile so the user can sign in and set the delivery address |
 | `arbiter run [--store amazon\|walmart] [--headless] [--items 3,7]` | Runs a price check; all stores and items by default |
 | `arbiter serve [--port 8765]` | Starts the local web app on `127.0.0.1` only |
+| `arbiter evaluate [--run <id>] [--all]` | Computes `evaluations` from saved observations (runs do this when they finish; use it for older runs or after changing tiers) |
 | `arbiter carts --run <id>` | Adds the approved plan for a run to the carts (also triggered from the web app) |
 | `arbiter items import <file.csv>` / `export` | Bulk item management |
 | `arbiter schedule install` / `remove` | Creates or removes the Windows scheduled tasks |
@@ -294,7 +295,9 @@ Headed is the default and the only tested mode for now. `--headless` (or `headle
 
 ## Web app pages
 
-The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only.
+The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only, answers only to `127.0.0.1`/`localhost` host names, and refuses state-changing requests from other websites. HTMX is served from the app's own static files.
+
+Browser work started from the web app ("Run now", the Add form's fetch, "Open browser profile") runs as a separate `arbiter` process that takes the same run lock as the CLI, so the web app, the CLI and the scheduled task never drive the browser profile at once.
 
 | Page | Purpose |
 | --- | --- |

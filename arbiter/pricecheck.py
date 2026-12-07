@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from arbiter.browser.pacing import PageCapReached, Pacer
 from arbiter.config import DATA_DIR, Settings
 from arbiter.db.models import Item, Observation, Run, utcnow
+from arbiter.evaluate import evaluate_run
 from arbiter.pricing.units import UnitError, parse_size_text
 from arbiter.runlog import RunLog
 from arbiter.stores.base import Blocked, Offer, SignedOut
@@ -394,6 +395,15 @@ def run_price_check(
                 if r.status == "timed_out":
                     break
         run.status, run.error_summary = summarize(results)
+        session.commit()
+        try:
+            evaluate_run(session, run.id, settings)
+            log.event("run_evaluated", run_id=run.id)
+        except Exception as e:  # a bad evaluation must not lose the observations
+            session.rollback()
+            msg = f"evaluation failed: {type(e).__name__}: {e}"[:300]
+            run.error_summary = "; ".join(x for x in (run.error_summary, msg) if x)
+            log.event("evaluate_failed", error=msg)
     except Exception as e:
         session.rollback()
         run.status = "failed"

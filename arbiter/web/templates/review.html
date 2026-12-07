@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% set active = 'review' %}
+{% block title %}Review{% endblock %}
+
+{% macro store_cell(c) %}
+  {% if c.available %}
+    <div>{{ c.net|money }} <span class="muted small">· {{ c.size|num }} {{ c.unit }}</span></div>
+    <div class="small">{{ c.unit_cents|cents }}/{{ c.unit }}</div>
+    {% if c.notes %}<div class="notes">{{ c.notes|join(' · ') }}</div>{% endif %}
+  {% else %}
+    <span class="muted small">{{ c.status or 'not available' }}</span>
+  {% endif %}
+  <div><a class="small" href="{{ c.url }}" target="_blank" rel="noopener">open</a></div>
+{% endmacro %}
+
+{% block content %}
+{% set rv = review %}
+<div class="row">
+  <h1>Review</h1>
+  <span class="spacer"></span>
+  <form hx-post="/runs/start" hx-target="#progress" hx-swap="innerHTML" class="row">
+    {% if rv %}<input type="hidden" name="shown" value="{{ rv.run.id }}">{% endif %}
+    <select name="store" aria-label="Stores to check">
+      <option value="">Both stores</option>
+      <option value="walmart">Walmart only</option>
+      <option value="amazon">Amazon only</option>
+    </select>
+    <button type="submit" title="Opens Edge on this computer and reads today's prices">Run now</button>
+  </form>
+</div>
+
+<div id="progress" hx-get="/runs/current{% if rv %}?shown={{ rv.run.id }}{% endif %}" hx-trigger="every 3s" hx-swap="innerHTML"></div>
+
+{% if not rv %}
+  <p class="panel">No finished runs yet. <a href="/items">Add items</a>, then click <b>Run now</b>.</p>
+{% else %}
+
+<div class="panel">
+  <div class="row">
+    <div>
+      <b>Run {{ rv.run.id }}</b> · {{ rv.run.started_at|when }} · {{ 'scheduled' if rv.run.trigger == 'schedule' else 'manual' }}
+      · {{ rv.duration }} · <span class="badge {{ 'b-strong_buy' if rv.run.status == 'completed' else 'b-high' }}">{{ rv.run.status }}</span>
+      · <a href="/runs/{{ rv.run.id }}">log</a>
+    </div>
+    <span class="spacer"></span>
+    <div class="totals" id="totals" data-min-amazon="{{ settings.minimums.amazon }}" data-min-walmart="{{ settings.minimums.walmart }}">
+      <div class="total">Amazon approved: <b id="total-amazon">$0.00</b> of {{ settings.minimums.amazon|money }}
+        <div class="bar" id="bar-amazon"><span></span></div></div>
+      <div class="total">Walmart approved: <b id="total-walmart">$0.00</b> of {{ settings.minimums.walmart|money }}
+        <div class="bar" id="bar-walmart"><span></span></div></div>
+    </div>
+  </div>
+
+  {% for store in rv.blocked %}
+    <div class="note bad">
+      <b>{{ store|title }} was blocked by a bot check</b> (the app never solves these). Open the browser profile,
+      clear the check by hand, close the window, then re-run {{ store|title }}.
+      <div class="row" style="margin-top:.4rem">
+        <button class="secondary" hx-post="/login" hx-target="#login-msg-{{ store }}">Open browser profile</button>
+        <button class="secondary" hx-post="/runs/start" hx-vals='{"store": "{{ store }}", "shown": "{{ rv.run.id }}"}' hx-target="#progress">Re-run {{ store|title }}</button>
+      </div>
+      <div id="login-msg-{{ store }}"></div>
+    </div>
+  {% endfor %}
+  {% for store in rv.signed_out %}
+    <div class="note bad">
+      <b>{{ store|title }} is signed out.</b> Sign in again, close the window, then re-run {{ store|title }}.
+      <div class="row" style="margin-top:.4rem">
+        <button class="secondary" hx-post="/login" hx-target="#login-msg-so-{{ store }}">Sign in again</button>
+        <button class="secondary" hx-post="/runs/start" hx-vals='{"store": "{{ store }}", "shown": "{{ rv.run.id }}"}' hx-target="#progress">Re-run {{ store|title }}</button>
+      </div>
+      <div id="login-msg-so-{{ store }}"></div>
+    </div>
+  {% endfor %}
+  {% if rv.warnings %}
+    <div class="note warn"><b>Warnings</b><ul>{% for w in rv.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
+  {% endif %}
+</div>
+
+<form id="approve-form" onsubmit="return false">
+<h2>Items <span class="muted small">({{ rv.rows|length }})</span></h2>
+{% if rv.rows %}
+<table id="review-table">
+  <thead><tr>
+    <th data-sort="approve">Approve</th>
+    <th data-sort="item">Item</th>
+    <th data-sort="winner">Winner</th>
+    <th data-sort="amazon">Amazon</th>
+    <th data-sort="walmart">Walmart</th>
+    <th data-sort="edge" class="num">Edge</th>
+    <th data-sort="cross">Cross-store</th>
+    <th data-sort="hist">History</th>
+    <th data-sort="qty">Qty</th>
+  </tr></thead>
+  <tbody>
+  {% for r in rv.rows %}
+    <tr data-item="{{ r.item.id }}"
+        data-price-amazon="{{ r.amazon.cart_price if r.amazon.cart_price is not none else '' }}"
+        data-price-walmart="{{ r.walmart.cart_price if r.walmart.cart_price is not none else '' }}"
+        data-k-default="{{ loop.index }}" data-k-item="{{ r.item.name|lower }}"
+        data-k-winner="{{ 'amazon s&s' if r.sns else r.winner }}"
+        data-k-amazon="{{ r.amazon.unit_cents if r.amazon.unit_cents is not none else '' }}"
+        data-k-walmart="{{ r.walmart.unit_cents if r.walmart.unit_cents is not none else '' }}"
+        data-k-edge="{{ r.edge if r.edge is not none else '' }}"
+        data-k-cross="{{ {'strong_buy': 0, 'buy': 1, 'neutral': 2}.get(r.cross_tier, 3) }}"
+        data-k-hist="{{ {'great': 0, 'typical': 1, 'high': 2, 'building': 3}.get(r.hist_tier, 4) }}">
+      <td>
+        {% if r.sns %}
+          <input type="checkbox" disabled title="Subscribe &amp; Save picks are never added to the cart">
+        {% else %}
+          <input type="checkbox" name="approve" value="{{ r.item.id }}" {% if r.approve %}checked{% endif %} aria-label="Approve {{ r.item.name }}">
+        {% endif %}
+      </td>
+      <td>
+        <a href="/items/{{ r.item.id }}">{{ r.item.name }}</a>
+      </td>
+      <td>
+        {% if r.sns %}
+          <span class="badge b-sns">Amazon S&amp;S</span>
+        {% else %}
+          <select name="winner-{{ r.item.id }}" aria-label="Store for {{ r.item.name }}">
+            {% if r.amazon.cart_price is not none %}<option value="amazon" {% if r.winner == 'amazon' %}selected{% endif %}>Amazon</option>{% endif %}
+            {% if r.walmart.cart_price is not none %}<option value="walmart" {% if r.winner == 'walmart' %}selected{% endif %}>Walmart</option>{% endif %}
+          </select>
+        {% endif %}
+      </td>
+      <td class="{{ 'win' if r.winner == 'amazon' }}">{{ store_cell(r.amazon) }}</td>
+      <td class="{{ 'win' if r.winner == 'walmart' }}">{{ store_cell(r.walmart) }}</td>
+      <td class="num">{% if r.edge is none %}<span class="muted small">only option</span>{% else %}{{ r.edge|pct }}{% endif %}</td>
+      <td><span class="badge b-{{ r.cross_tier }}">{{ r.cross_label }}</span></td>
+      <td>
+        <span class="badge b-{{ r.hist_tier }}">{{ r.hist_label(settings.history.min_obs) }}</span>
+        {% if r.all_time_low %}<span class="badge b-low">All-time low</span>{% endif %}
+      </td>
+      <td><input class="qty" type="number" min="1" name="qty-{{ r.item.id }}" value="{{ r.qty }}" aria-label="Quantity of {{ r.item.name }}"></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="row">
+  <button type="button" disabled title="The cart step arrives in Phase 4">Add approved to carts</button>
+  <span class="muted small">The cart step (Phase 4) is not built yet; ticks and quantities here are not saved.</span>
+</p>
+{% else %}
+  <p class="muted">No item had a price at either store in this run.</p>
+{% endif %}
+</form>
+
+<h2>Subscribe &amp; Save picks</h2>
+{% if rv.sns_picks %}
+  <p class="muted small">Cheaper with Subscribe &amp; Save. Never added to the cart: subscribe by hand if you want them.</p>
+  <ul>{% for r in rv.sns_picks %}
+    <li><a href="{{ r.amazon.url }}" target="_blank" rel="noopener">{{ r.item.name }}</a> · S&amp;S {{ r.amazon.net|money }} ({{ r.amazon.unit_cents|cents }}/{{ r.amazon.unit }})</li>
+  {% endfor %}</ul>
+{% else %}<p class="muted small">None today.</p>{% endif %}
+
+<h2>Not available today</h2>
+{% if rv.unavailable %}
+  <ul>{% for r in rv.unavailable %}
+    <li><a href="/items/{{ r.item.id }}">{{ r.item.name }}</a>
+      <span class="muted small">· Amazon: {{ r.amazon.status or 'not available' }} · Walmart: {{ r.walmart.status or 'not available' }}</span></li>
+  {% endfor %}</ul>
+{% else %}<p class="muted small">Everything had a price at one store or more.</p>{% endif %}
+
+<h2>Needs attention</h2>
+{% if rv.attention %}
+  <table>
+    <thead><tr><th>Item</th><th>Store</th><th>Problem</th></tr></thead>
+    <tbody>{% for a in rv.attention %}
+      <tr><td><a href="/items/{{ a.item.id }}">{{ a.item.name }}</a></td><td>{{ a.store|title }}</td><td>{{ a.message }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+{% else %}<p class="muted small">Nothing to check.</p>{% endif %}
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="/static/review.js"></script>{% endblock %}

@@ -311,5 +311,74 @@ def run(
         raise typer.Exit(2)
 
 
+@app.command()
+def evaluate(
+    run_id: Optional[int] = typer.Option(None, "--run", help="One run (default: every finished run not yet evaluated)"),
+    all_runs: bool = typer.Option(False, "--all", help="Recompute every finished run, oldest first"),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+):
+    """Compute winners, edges and tiers from saved observations (no browser)."""
+    from arbiter.evaluate import evaluate_run, evaluate_runs
+
+    settings = load_settings(config)
+    with open_session(db) as s:
+        if run_id is not None:
+            try:
+                rows = evaluate_run(s, run_id, settings)
+            except LookupError as e:
+                _fail(str(e))
+            typer.echo(f"Run {run_id}: {len(rows)} item(s) evaluated")
+            return
+        done = evaluate_runs(s, settings, only_missing=not all_runs)
+    typer.echo(f"Evaluated run(s): {', '.join(map(str, done))}" if done else "Nothing to evaluate.")
+
+
+@app.command("fetch-item", hidden=True)
+def fetch_item_cmd(
+    amazon: str = typer.Option(..., "--amazon"),
+    walmart: str = typer.Option(..., "--walmart"),
+    out: Path = typer.Option(..., "--out"),
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+):
+    """Read one new item at both stores for the Add form (used by the web app)."""
+    from arbiter.fetchitem import fetch_item
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.stores.base import load_selectors
+
+    try:
+        asin, wid = catalog.extract_asin(amazon), catalog.extract_walmart_id(walmart)
+    except ValueError as e:
+        _fail(str(e))
+    settings = load_settings(config)
+    try:
+        with RunLock(what="item fetch"):
+            result = fetch_item(settings, load_selectors(), asin, wid)
+    except AlreadyRunning as e:
+        _fail(str(e))
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(result.to_dict()), encoding="utf-8")
+    tmp.replace(out)
+
+
+@app.command()
+def serve(
+    port: Optional[int] = typer.Option(None, "--port", help="Default: web.port in config.yaml (8765)"),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+):
+    """Start the local web app (bound to this computer only)."""
+    import uvicorn
+
+    from arbiter.web.app import LOOPBACK, create_app
+
+    settings = load_settings(config)
+    if settings.web.host not in LOOPBACK:
+        _fail(f"web.host must be 127.0.0.1 or localhost, not {settings.web.host!r}")
+    port = port or settings.web.port
+    typer.echo(f"Arbiter web app: http://{settings.web.host}:{port}")
+    uvicorn.run(create_app(db, config), host=settings.web.host, port=port, log_level="warning")
+
+
 if __name__ == "__main__":
     app()

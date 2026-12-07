@@ -3,7 +3,8 @@ The spec is SPEC.md; build one phase at a time.
 ## Status
 - Phase 1 (skeleton and pricing core): done.
 - Phase 2 (browser and price reading): done 2026-12-07. Amazon reads one product page per item; Walmart reads all items from ONE Walmart List page (`walmart.list_url` in config.yaml) because Walmart's bot check blocks the automated browser on the second product page. SPEC.md records this and the other approved changes.
-- Next: Phase 3 (web app: review, items, runs). Runs do not yet compute or store `evaluations`; Phase 3 needs that (pricing math is in `arbiter/pricing/`).
+- Phase 3 (web app: review, items, runs): built 2026-12-07, waiting for the user's live check (add an item by pasting two URLs, then a full run on the review screen). Web code is in `arbiter/web/`; runs now store `evaluations` (`arbiter/evaluate.py`); `arbiter evaluate` backfills older runs. Add form reads Walmart from the Walmart List, not a product page.
+- Next: Phase 4 (cart step and filler pass). The review page already renders the approve boxes, winner overrides and quantities, but nothing saves them yet.
 
 ## Working rules
 - Ask before deviating from SPEC.md; record approved deviations in SPEC.md.
@@ -22,6 +23,8 @@ The spec is SPEC.md; build one phase at a time.
 - Git: branch `master`, remote `origin` on GitHub.
 
 ## Open items
+- A one-store re-run (e.g. Walmart after a block) is its own run, so its review shows the other store as "not checked". Not yet decided whether the review should combine it with the same morning's other store.
+- Phase 6 still owes the item-detail price chart and the review sparklines.
 - Walmart block rate is unmeasured; check it once daily runs start (Phase 5).
 - Not verified on live pages: Subscribe & Save, coupons, Walmart Cash (waived for Phase 2); Walmart lists over 20 items; a single run that reads both stores.
 - Browser profile lives under OneDrive; the user chose not to move it for now.

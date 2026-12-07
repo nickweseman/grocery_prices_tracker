@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Arbiter{% endblock %} · Grocery Price Arbiter</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">Grocery Price Arbiter</a>
+    <nav>
+      <a href="/" {% if active == 'review' %}aria-current="page"{% endif %}>Review</a>
+      <a href="/items" {% if active == 'items' %}aria-current="page"{% endif %}>Items</a>
+      <a href="/runs" {% if active == 'runs' %}aria-current="page"{% endif %}>Runs</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

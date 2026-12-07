@@ -1,0 +1,42 @@
+{# The Add form's second step: pre-filled (or blank) fields the user checks before saving. #}
+{% macro fetched_store(name, f) %}
+  <div class="panel">
+    <b>{{ name }}</b>
+    {% if f.error %}
+      <div class="note bad">{{ f.error }}</div>
+    {% else %}
+      <dl class="kv small">
+        <dt>Title</dt><dd>{{ f.title or '–' }}</dd>
+        <dt>Size on page</dt><dd>{{ f.raw_size_text or '–' }}</dd>
+        <dt>Read as</dt><dd>{% if f.size %}{{ f.size }} {{ UNIT_LABEL[f.unit] }}{% else %}<span class="muted">not found</span>{% endif %}</dd>
+        <dt>Price</dt><dd>{% if f.available %}{{ f.list_price|money }}{% else %}not available{% endif %}</dd>
+        {% if f.sns_price %}<dt>Subscribe &amp; Save</dt><dd>{{ f.sns_price|money }}</dd>{% endif %}
+        {% if f.coupon %}<dt>Coupon</dt><dd>{{ f.coupon }}</dd>{% endif %}
+        {% if f.walmart_cash %}<dt>Walmart Cash</dt><dd>{{ f.walmart_cash|money }}</dd>{% endif %}
+      </dl>
+      {% for w in f.warnings %}<div class="note warn small">{{ w }}</div>{% endfor %}
+    {% endif %}
+  </div>
+{% endmacro %}
+
+<form method="post" action="/items" class="stack panel" style="margin-top:1rem">
+  {% if errors %}
+    <div class="note bad"><b>Not saved:</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  {% if fetched %}
+    <div class="fetched">
+      {{ fetched_store('Walmart (from your list)', fetched.walmart) }}
+      {{ fetched_store('Amazon', fetched.amazon) }}
+    </div>
+    {% if fetched.unit_conflict %}
+      <div class="note warn">The two pages give sizes in different units ({{ UNIT_LABEL[fetched.amazon.unit] }} at Amazon,
+        {{ UNIT_LABEL[fetched.walmart.unit] }} at Walmart). Choose one unit and enter both sizes in it, or check the listings are the same product.</div>
+    {% endif %}
+  {% endif %}
+
+  {% include "_item_fields.html" %}
+
+  <label style="font-weight:normal"><input type="checkbox" name="sizes_ok" value="1" required>
+    I checked both sizes against the product pages.</label>
+  <p><button type="submit">Save item</button></p>
+</form>

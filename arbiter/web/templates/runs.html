@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% set active = 'runs' %}
+{% block title %}Runs{% endblock %}
+{% block content %}
+<h1>Runs</h1>
+{% if not runs %}
+  <p class="muted">No runs yet.</p>
+{% else %}
+<table>
+  <thead><tr>
+    <th class="num">Run</th><th>Started</th><th>Trigger</th><th>Stores</th><th>Status</th><th class="num">Duration</th>
+    <th class="num">Strong Buy</th><th class="num">Buy</th><th class="num">Neutral</th><th class="num">No price</th><th>Problems</th><th></th>
+  </tr></thead>
+  <tbody>
+  {% for r in runs %}
+    {% set c = counts.get(r.id, {}) %}
+    <tr>
+      <td class="num"><a href="/runs/{{ r.id }}">{{ r.id }}</a></td>
+      <td>{{ r.started_at|when }}</td>
+      <td>{{ 'scheduled' if r.trigger == 'schedule' else 'manual' }}</td>
+      <td>{{ (stores.get(r.id) or [])|sort|map('title')|join(', ') or '–' }}</td>
+      <td><span class="badge {{ 'b-strong_buy' if r.status == 'completed' else ('b-neutral' if r.status == 'running' else 'b-high') }}">{{ r.status }}</span></td>
+      <td class="num">{{ duration(r.started_at, r.finished_at) }}</td>
+      <td class="num">{{ c.get('strong_buy', 0) }}</td>
+      <td class="num">{{ c.get('buy', 0) }}</td>
+      <td class="num">{{ c.get('neutral', 0) }}</td>
+      <td class="num">{{ c.get('none', 0) }}</td>
+      <td class="small">{{ r.error_summary or '' }}</td>
+      <td>{% if r.status not in ('running', 'failed') %}<a href="/?run={{ r.id }}">review</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

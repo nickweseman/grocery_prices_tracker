@@ -1,0 +1,19 @@
+{% if message %}<p class="note warn">{{ message }}</p>{% endif %}
+{% if progress %}
+  <div class="note">
+    <b>Run {{ progress.run_id }} in progress</b> ·
+    {% if progress.store %}
+      reading {{ progress.store|title }}: item {{ progress.done }} of {{ progress.total }}
+      <progress max="{{ progress.total or 1 }}" value="{{ progress.done }}"></progress>
+    {% else %}
+      opening the browser…
+    {% endif %}
+    <span class="muted small">· Edge is open on this computer; leave it alone until the run finishes.</span>
+  </div>
+{% elif starting %}
+  <div class="note">Starting a price check: Edge will open on this computer…</div>
+{% elif failure %}
+  <div class="note bad"><b>The run could not start.</b><pre class="small">{{ failure }}</pre></div>
+{% elif newer %}
+  <div class="note">Run {{ newer.id }} finished ({{ newer.status }}). <a href="/">Show the latest run</a></div>
+{% endif %}

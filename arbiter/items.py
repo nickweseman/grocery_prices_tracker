@@ -145,12 +145,12 @@ def get_item(s: Session, item_id: int) -> Item:
     return item
 
 
-def _find_pair(s: Session, asin: str, wid: str) -> Item | None:
+def find_pair(s: Session, asin: str, wid: str) -> Item | None:
     return s.scalars(select(Item).where(Item.amazon_asin == asin, Item.walmart_item_id == wid)).first()
 
 
 def add_item(s: Session, data: ItemIn) -> Item:
-    if _find_pair(s, data.amazon_asin, data.walmart_item_id):
+    if find_pair(s, data.amazon_asin, data.walmart_item_id):
         raise ValueError(f"item pair {data.amazon_asin} / {data.walmart_item_id} already exists")
     item = Item(**data.model_dump())
     s.add(item)
@@ -163,7 +163,7 @@ def update_item(s: Session, item_id: int, **changes: Any) -> Item:
     current = {c: getattr(item, c) for c in ItemIn.model_fields}
     current.update({k: v for k, v in changes.items() if v is not None})
     data = ItemIn.model_validate(current)
-    other = _find_pair(s, data.amazon_asin, data.walmart_item_id)
+    other = find_pair(s, data.amazon_asin, data.walmart_item_id)
     if other is not None and other.id != item.id:
         raise ValueError(f"item pair already exists as id {other.id}")
     for k, v in data.model_dump().items():
@@ -261,7 +261,7 @@ def import_csv(s: Session, text: str) -> ImportResult:
             except ValueError:
                 result.errors.append(f"line {line_no}: id must be a whole number")
                 continue
-        by_pair = _find_pair(s, *pair)
+        by_pair = find_pair(s, *pair)
         if existing is not None and by_pair is not None and by_pair.id != existing.id:
             result.errors.append(f"line {line_no}: {pair[0]} / {pair[1]} already belongs to item {by_pair.id}")
             continue

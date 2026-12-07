@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% set active = 'runs' %}
+{% block title %}Run {{ run.id }}{% endblock %}
+{% block content %}
+<div class="row">
+  <h1>Run {{ run.id }}</h1>
+  <span class="spacer"></span>
+  {% if run.status not in ('running', 'failed') %}<a class="button secondary" href="/?run={{ run.id }}">Open on the review screen</a>{% endif %}
+</div>
+<div class="panel">
+  <dl class="kv">
+    <dt>Started</dt><dd>{{ run.started_at|when }}</dd>
+    <dt>Finished</dt><dd>{{ run.finished_at|when }}</dd>
+    <dt>Duration</dt><dd>{{ duration }}</dd>
+    <dt>Trigger</dt><dd>{{ 'scheduled' if run.trigger == 'schedule' else 'manual' }}</dd>
+    <dt>Status</dt><dd>{{ run.status }}</dd>
+    {% if run.error_summary %}<dt>Problems</dt><dd><ul style="margin:0;padding-left:1.1rem">{% for m in run.error_summary.split('; ') %}<li>{{ m }}</li>{% endfor %}</ul></dd>{% endif %}
+  </dl>
+</div>
+
+<h2>Log</h2>
+{% if events %}
+<table>
+  <thead><tr><th>Time (UTC)</th><th>Event</th><th>Details</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+    <tr><td class="small">{{ e.ts[11:19] }}</td><td>{{ e.event|replace('_', ' ') }}</td><td class="small">{{ e.details }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="muted">No log file for this run.</p>
+{% endif %}
+{% endblock %}

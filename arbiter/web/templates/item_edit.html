@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% set active = 'items' %}
+{% block title %}Edit {{ item.name }}{% endblock %}
+{% block content %}
+<h1>Edit item {{ item.id }}</h1>
+<form method="post" action="/items/{{ item.id }}/edit" class="stack panel">
+  {% if errors %}
+    <div class="note bad"><b>Not saved:</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  {% include "_item_fields.html" %}
+  <p class="row"><button type="submit">Save changes</button> <a href="/items/{{ item.id }}">Cancel</a></p>
+</form>
+
+<h2>Stop tracking</h2>
+<div class="panel">
+  <form method="post" action="/items/{{ item.id }}/active" class="row">
+    {% if item.active %}
+      <input type="hidden" name="active" value="0">
+      <button type="submit" class="secondary">Deactivate</button>
+      <span class="small muted">Leaves it out of runs; its price history is kept.</span>
+    {% else %}
+      <input type="hidden" name="active" value="1">
+      <button type="submit" class="secondary">Activate</button>
+      <span class="small muted">Deactivated: not checked in runs.</span>
+    {% endif %}
+  </form>
+  <form method="post" action="/items/{{ item.id }}/delete" class="row" style="margin-top:.8rem"
+        onsubmit="return confirm('Delete this item and all of its price history? This cannot be undone.')">
+    <input type="hidden" name="confirm" value="delete">
+    <button type="submit" class="danger">Delete item and history</button>
+  </form>
+</div>
+{% endblock %}

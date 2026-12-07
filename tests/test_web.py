@@ -1,0 +1,218 @@
+"""Web app pages and actions, with a fake launcher (no browser, no subprocesses)."""
+import pytest
+from fastapi.testclient import TestClient
+
+from arbiter.db import open_session
+from arbiter.db.models import Item
+from arbiter.evaluate import evaluate_runs
+from arbiter.fetchitem import FetchResult, StoreFetch
+from arbiter.items import ItemIn, add_item
+from arbiter.web.jobs import FetchStatus
+from tests.conftest import D, FIXTURES
+from tests.test_evaluate import SEL, make_run, obs
+
+BASE = "http://127.0.0.1:8765"
+
+
+class FakeLauncher:
+    def __init__(self):
+        self.runs, self.fetches, self.logins = [], [], 0
+        self.fetch_result: FetchStatus = FetchStatus("running")
+        self.active = False
+
+    def run_active(self):
+        return self.active
+
+    def start_run(self, store=None):
+        self.runs.append(store)
+        self.active = True
+
+    def run_failure(self):
+        return None
+
+    def start_fetch(self, asin, wid):
+        self.fetches.append((asin, wid))
+        return "job1"
+
+    def fetch_status(self, job):
+        return self.fetch_result
+
+    def start_login(self):
+        self.logins += 1
+
+
+@pytest.fixture
+def launcher():
+    return FakeLauncher()
+
+
+@pytest.fixture
+def client(db_path, tmp_path, launcher):
+    from arbiter.web.app import create_app
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("{}\n")
+    app = create_app(db_path, cfg, tmp_path / "data", launcher=launcher, selectors=SEL)
+    return TestClient(app, base_url=BASE)
+
+
+@pytest.fixture
+def s(db_path):
+    sess = open_session(db_path)
+    yield sess
+    sess.close()
+
+
+def milk(s):
+    return add_item(s, ItemIn(name="Milk", amazon_asin="B00EXAMPL1", walmart_item_id="111",
+                              amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz"))
+
+
+def test_review_empty_then_with_run(client, s, settings):
+    r = client.get("/")
+    assert r.status_code == 200 and "No finished runs yet" in r.text
+    item = milk(s)
+    run = make_run(s)
+    obs(s, run, item, "amazon", "4.00")
+    obs(s, run, item, "walmart", "4.50")
+    evaluate_runs(s, settings)
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "Strong Buy" in r.text and "13.3%" in r.text and "2.97¢/fl oz" in r.text
+    assert 'name="approve" value="1" checked' in r.text
+    assert client.get(f"/?run={run.id}").status_code == 200
+    assert client.get("/?run=999").status_code == 404
+
+
+def test_runs_pages(client, s, settings):
+    item = milk(s)
+    run = make_run(s, status="partial")
+    obs(s, run, item, "amazon", "4.00")
+    evaluate_runs(s, settings)
+    r = client.get("/runs")
+    assert r.status_code == 200 and "partial" in r.text and "Amazon" in r.text
+    assert client.get(f"/runs/{run.id}").status_code == 200
+    assert client.get("/runs/42").status_code == 404
+
+
+def test_run_now(client, launcher):
+    r = client.post("/runs/start", data={"store": "walmart"})
+    assert r.status_code == 200 and "Starting a price check" in r.text
+    assert launcher.runs == ["walmart"]
+    r = client.post("/runs/start", data={"store": ""})
+    assert "already in progress" in r.text and launcher.runs == ["walmart"]
+    assert client.post("/runs/start", data={"store": "target"}).status_code == 400
+    assert "Starting a price check" in client.get("/runs/current").text
+
+
+def test_cross_site_posts_are_refused(client, launcher):
+    r = client.post("/runs/start", data={"store": ""}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = client.post("/runs/start", data={"store": ""}, headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403
+    assert launcher.runs == []
+    r = client.post("/runs/start", data={"store": ""}, headers={"Origin": BASE})
+    assert r.status_code == 200 and launcher.runs == [None]
+
+
+def test_other_host_names_are_refused(db_path, tmp_path, launcher):
+    from arbiter.web.app import create_app
+    app = create_app(db_path, tmp_path / "none.yaml", tmp_path, launcher=launcher, selectors=SEL)
+    assert TestClient(app, base_url="http://attacker.example").get("/").status_code == 400
+
+
+def test_login_button(client, launcher):
+    r = client.post("/login")
+    assert r.status_code == 200 and launcher.logins == 1
+
+
+def test_add_item_flow(client, launcher, s):
+    r = client.post("/items/fetch", data={"amazon": "https://www.amazon.com/dp/B00EXAMPL1?th=1",
+                                          "walmart": "https://www.walmart.com/ip/Milk/111"})
+    assert r.status_code == 200 and 'hx-get="/items/fetch/job1"' in r.text
+    assert launcher.fetches == [("B00EXAMPL1", "111")]
+    assert 'every 2s' in client.get("/items/fetch/job1").text
+
+    launcher.fetch_result = FetchStatus("done", result=FetchResult(
+        "B00EXAMPL1", "111",
+        StoreFetch(ok=True, title="Amazon Milk 1 Gallon", available=True, list_price="4.00",
+                   raw_size_text="128 Fl Oz", size="128", unit="fl_oz"),
+        StoreFetch(ok=True, title="Great Value Milk, 1 gal", available=True, list_price="4.50",
+                   raw_size_text="Great Value Milk, 1 gal", size="128", unit="fl_oz"),
+    ).to_dict())
+    r = client.get("/items/fetch/job1")
+    assert r.status_code == 200
+    assert 'value="Great Value Milk, 1 gal"' in r.text and 'value="128"' in r.text
+    assert '<option value="fl_oz" selected>' in r.text
+
+    form = {"name": "Milk", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111", "amazon_size": "128",
+            "walmart_size": "128", "size_unit": "fl_oz", "default_qty": "2", "category": "", "notes": ""}
+    r = client.post("/items", data=form, follow_redirects=False)
+    assert r.status_code == 400 and "confirm both sizes" in r.text
+    r = client.post("/items", data={**form, "sizes_ok": "1"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/items/1"
+    item = s.get(Item, 1)
+    assert item.default_qty == 2 and item.amazon_size == D(128)
+    r = client.post("/items", data={**form, "sizes_ok": "1"})
+    assert r.status_code == 400 and "already exists" in r.text
+    r = client.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111"})
+    assert "already item 1" in r.text and len(launcher.fetches) == 1
+
+
+def test_add_item_unit_conflict_and_errors(client, launcher):
+    launcher.fetch_result = FetchStatus("done", result=FetchResult(
+        "B00EXAMPL1", "111",
+        StoreFetch(ok=True, title="A", available=True, list_price="4.00", size="16", unit="oz"),
+        StoreFetch(error="not on your Walmart list: add it to the list on walmart.com, then fetch again"),
+    ).to_dict())
+    r = client.get("/items/fetch/job1")
+    assert "not on your Walmart list" in r.text
+    assert '<option value="oz" selected>' in r.text  # only one side known
+    launcher.fetch_result = FetchStatus("failed", error="Another run is already using the browser profile")
+    assert "Another run" in client.get("/items/fetch/job1").text
+    r = client.post("/items/fetch", data={"amazon": "not an asin", "walmart": "111"})
+    assert "no Amazon ASIN" in r.text and launcher.fetches == []
+    r = client.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111", "manual": "1"})
+    assert 'name="sizes_ok"' in r.text and launcher.fetches == []
+
+
+def test_fetch_refused_while_running(client, launcher):
+    launcher.active = True
+    r = client.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111"})
+    assert "A run is using the browser" in r.text and launcher.fetches == []
+
+
+def test_items_list_edit_deactivate_delete(client, s):
+    milk(s)
+    assert "Milk" in client.get("/items").text
+    assert "Milk" in client.get("/items/1").text
+    r = client.post("/items/1/edit", data={"name": "Whole Milk", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111",
+                                           "amazon_size": "128", "walmart_size": "64", "size_unit": "fl_oz",
+                                           "default_qty": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    s.expire_all()
+    assert s.get(Item, 1).name == "Whole Milk" and s.get(Item, 1).walmart_size == D(64)
+    r = client.post("/items/1/edit", data={"name": "X", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111",
+                                           "amazon_size": "-1", "walmart_size": "64", "size_unit": "fl_oz",
+                                           "default_qty": "1"})
+    assert r.status_code == 400 and "Not saved" in r.text
+
+    client.post("/items/1/active", data={"active": "0"})
+    assert "Whole Milk" not in client.get("/items").text
+    assert "Whole Milk" in client.get("/items?show=inactive").text
+    assert "Whole Milk" not in client.get("/items?show=all&q=bread").text
+
+    assert client.post("/items/1/delete", data={}).status_code == 400
+    r = client.post("/items/1/delete", data={"confirm": "delete"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert client.get("/items/1").status_code == 404
+
+
+def test_csv_import_export(client):
+    data = (FIXTURES / "items_5.csv").read_bytes()
+    r = client.post("/items/import", files={"file": ("items.csv", data, "text/csv")})
+    assert r.status_code == 200 and "Imported 5 new" in r.text
+    r = client.get("/items/export.csv")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert len(r.text.splitlines()) == 6
+    r = client.post("/items/import", files={"file": ("bad.csv", b"name,bogus\nx,y\n", "text/csv")})
+    assert r.status_code == 400 and "unknown columns" in r.text

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set active = 'items' %}
+{% block title %}Add item{% endblock %}
+{% block content %}
+<h1>Add item</h1>
+
+{% if values is defined %}
+  {# Saving failed: show the filled-in form again with the reasons. #}
+  {% include "_item_confirm.html" %}
+{% else %}
+<div class="panel">
+  <ol class="small" style="margin-top:0">
+    <li>On walmart.com, add the product to your Walmart List (the list in <code>config.yaml</code>). Daily runs read Walmart prices from that list only.</li>
+    <li>Paste the Amazon and Walmart product links below and click <b>Fetch details</b>. Edge opens on this computer to read
+      the Amazon page and your Walmart List once.</li>
+    <li>Check the sizes and save.</li>
+  </ol>
+  <form hx-post="/items/fetch" hx-target="#fetch" hx-swap="innerHTML" class="stack">
+    <label for="amazon">Amazon URL or ASIN</label>
+    <input type="text" id="amazon" name="amazon" required placeholder="https://www.amazon.com/dp/…">
+    <label for="walmart">Walmart URL or item ID</label>
+    <input type="text" id="walmart" name="walmart" required placeholder="https://www.walmart.com/ip/…">
+    <p class="row">
+      <button type="submit">Fetch details</button>
+      <button type="submit" class="secondary" name="manual" value="1">Enter details by hand</button>
+    </p>
+  </form>
+</div>
+<div id="fetch"></div>
+{% endif %}
+{% endblock %}
