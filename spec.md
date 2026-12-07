@@ -99,7 +99,13 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 **Reading prices**
 
 - Amazon: one product page per item through `stores/amazon.py`, exposing `get_offer(item) -> Offer`.
-- Walmart: **one list page per run.** Testing on 2026-12-07 showed Walmart's bot check blocks the automated browser on the second product page every time. So the user keeps one Walmart List holding every tracked item (`walmart.list_url` in config), and `stores/walmart_list.py` reads every item's price from that single page's embedded data (`shoppingListDetails`). Items are matched by Walmart item ID. Walmart shows 20 items per list page; items the page loads itself while scrolling are picked up from its own responses, and the run warns if fewer items were read than the list holds. The per-product-page Walmart adapter (`stores/walmart.py`) remains as a fallback when no list URL is set.
+- Walmart: **one list page per run.** Testing on 2026-12-07 showed Walmart's bot check blocks the automated browser on the second product page every time. So the user keeps one Walmart List holding every tracked item (`walmart.list_url` in config), and `stores/walmart_list.py` reads every item's price from that single page's embedded data (`shoppingListDetails`). Items are matched by Walmart item ID. Walmart shows 20 items per list page and the list is paginated (numbered pages, not infinite scroll), so an automated read gets page 1 only; the run warns when fewer items were read than the list holds. Reading the other pages would cost more Walmart page loads, so longer lists use the upload below. The per-product-page Walmart adapter (`stores/walmart.py`) remains as a fallback when no list URL is set.
+- Walmart List upload (approved 2026-12-07). The user exports their Walmart List with their own bookmarklet (`bookmarklet/`), in their own browser, as a tab-separated file named like `Walmart-List-2026-12-07.tsv` with the columns Walmart ID, Product Name, Price, Stock Status and Walmart Cash, covering every page of the list. "Upload Walmart List" on the review page opens a file picker, then starts a run whose Walmart prices come from the file (`arbiter run --walmart-file <path>`). With "Both stores" Edge opens for Amazon only; with "Walmart only" the browser is not opened at all. `stores/walmart_file.py` parses the file into the same result as a list-page read, so evaluation and review are unchanged. Rules:
+  - Items are matched by Walmart ID only. Tracked items missing from the file are recorded as "not on the Walmart list" and listed on upload.
+  - "Out of stock" means unavailable. A line whose price or stock status the bookmarklet could not find ("PRICE NOT FOUND") counts as unavailable, with a warning.
+  - Walmart Cash with a multi-buy condition ("$0.75 (Must buy 2)") is not applied to the price; it is shown as a warning. Unconditional Walmart Cash is applied.
+  - A file whose name carries a date other than today (local, or UTC, which the bookmarklet uses) is used with a warning on the run. The uploaded file is kept in `data/uploads/`.
+  - The product name is checked against the catalog size, as with the list page.
 - Prefer structured data where present (embedded JSON state, `application/ld+json`), then fall back to CSS selectors. Selectors live in a config file so they can be fixed without code changes.
 - Captured per item: availability, list price, Subscribe & Save price (Amazon), coupon type and value, Walmart Cash amount, sold-by (Amazon only; the Walmart list does not show it), displayed size text. Amazon's price is the "price to pay", never the strike-through typical price or the per-unit price. When a page has no size field, the size is read from the product title (Walmart: from the list item's name).
 - Each read's size is checked against the catalog size; a different size or unit is recorded as a warning on that observation.
@@ -272,7 +278,7 @@ The price check runs daily at 6:00 AM through Windows Task Scheduler and can be 
 | Command | What it does |
 | --- | --- |
 | `arbiter login` | Opens the dedicated browser profile so the user can sign in and set the delivery address |
-| `arbiter run [--store amazon\|walmart] [--headless] [--items 3,7]` | Runs a price check; all stores and items by default |
+| `arbiter run [--store amazon\|walmart] [--headless] [--items 3,7] [--walmart-file <tsv>]` | Runs a price check; all stores and items by default. `--walmart-file` takes Walmart prices from an exported Walmart List instead of the browser |
 | `arbiter serve [--port 8765]` | Starts the local web app on `127.0.0.1` only |
 | `arbiter evaluate [--run <id>] [--all]` | Computes `evaluations` from saved observations (runs do this when they finish; use it for older runs or after changing tiers) |
 | `arbiter carts --run <id>` | Adds the approved plan for a run to the carts (also triggered from the web app) |
@@ -303,7 +309,7 @@ Browser work started from the web app ("Run now", the Add form's fetch, "Open br
 
 | Page | Purpose |
 | --- | --- |
-| Review (home) | Latest run's item table, S&S picks, unavailable items, warnings, "Run now" and "Add approved to carts" (described above) |
+| Review (home) | Latest run's item table, S&S picks, unavailable items, warnings, "Run now", "Upload Walmart List" and "Add approved to carts" (described above) |
 | Cart results | Per-item add results, coupon clips, final subtotals vs. minimums, links to open each cart |
 | Items | Catalog list with search and active filter; Add, Edit, Deactivate, Delete; CSV import and export |
 | Item detail | Price-history chart (effective ¢/oz at each store over time), current tiers, all observations, product links |
@@ -425,6 +431,8 @@ pyproject.toml      # package metadata, `arbiter` entry point
 requirements.txt    # pinned dependencies for `pip install -r`
 alembic.ini         # for generating new migrations
 catalog/items.csv   # committed export of the item catalog
+catalog/Walmart-List-*.tsv  # Walmart List exports kept by the user
+bookmarklet/        # the user's Walmart List export bookmarklet (readable source, minified, README)
 data/               # arbiter.db, browser-profile, logs, debug, backups (git-ignored)
 ```
 
@@ -442,7 +450,7 @@ The biggest risk is that either store blocks or changes its pages; the design li
 | Whether the $25 and $35 minimums count coupons and Walmart Cash | The filler pass could under- or over-fill | Read the store's own "add $X for free delivery" message from the cart page and use it as the source of truth |
 | Walmart Cash and Walmart coupons show on the Walmart list page | Needed for the net Walmart price | None seen yet on the 5 test items; the list item's `rewards` and `promoDiscount` fields are read and their raw values logged as warnings so the format can be confirmed. Until then, a known gap |
 | How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. Measure the block rate once daily runs start (phase 5). If the list page is blocked most mornings, switch Walmart to reading a list page the user saves by hand from a normal browser window (the list parser works on saved pages) |
-| Walmart list pages past 20 items load as the user scrolls | A 40-item list needs every item read | The run warns when fewer items were read than the list holds; otherwise split the items across two lists |
+| Walmart lists are paginated at 20 items | An automated run reads page 1 only | Confirmed 2026-12-07 (65 items, 4 pages). The run warns when items are missing; the Walmart List upload covers every page |
 | How long signed-in sessions last | Determines how often `arbiter login` is needed | Toast reminder when a session expires |
 
 **Terms of service**

@@ -8,6 +8,7 @@ import json
 import random
 import re
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -23,12 +24,22 @@ from arbiter.evaluate import evaluate_run
 from arbiter.pricing.units import UnitError, parse_size_text
 from arbiter.runlog import RunLog
 from arbiter.stores.base import Blocked, Offer, SignedOut
+from arbiter.stores.walmart_list import ListRead
 
 # Walmart first: its bot check is the strictest, so it gets the freshest browser session.
 STORES = ("walmart", "amazon")
 RUN_TIMEOUT_SEC = 60 * 60
 DRIFT_THRESHOLD = 0.30
 SIZE_TOLERANCE = Decimal("0.01")
+
+
+class NoPacer:
+    """For a list read from a file: no page loads, so no delays and no page cap."""
+
+    pages = 0
+
+    def before_page(self) -> float:
+        return 0.0
 
 
 class Adapter(Protocol):
@@ -346,12 +357,18 @@ def run_price_check(
     save_html: bool = False,
     data_dir: Path = DATA_DIR,
     echo=None,
+    walmart_list: ListRead | None = None,
+    walmart_source: str | None = None,
 ) -> RunResult:
-    """Open the browser profile and check each store in turn. Caller holds the RunLock."""
+    """Open the browser profile and check each store in turn. Caller holds the RunLock.
+
+    With `walmart_list` (read from a file the user exported), Walmart prices come from it
+    and the browser opens only for Amazon (not at all for a Walmart-only run)."""
     from arbiter.browser.profile import open_profile
     from arbiter.stores.amazon import AmazonAdapter
     from arbiter.stores.common import location_text
     from arbiter.stores.walmart import WalmartAdapter
+    from arbiter.stores.walmart_file import FileListAdapter
     from arbiter.stores.walmart_list import WalmartListAdapter
 
     items = select_items(session, item_ids)
@@ -366,10 +383,19 @@ def run_price_check(
     results: list[StoreResult] = []
     adapters = {"amazon": AmazonAdapter, "walmart": WalmartAdapter}
 
+    browser_stores = list(stores)
     try:
-        with open_profile(settings.browser, headless=headless) as ctx:
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            for store in stores:
+        if walmart_list is not None and "walmart" in browser_stores:
+            # Walmart prices from the list file the user exported: no browser for Walmart.
+            browser_stores.remove("walmart")
+            log.event("store_started", store="walmart", mode="file", file=walmart_source)
+            r = check_store_list(session, run.id, FileListAdapter(walmart_list), items, NoPacer(), log, debug)
+            log.event("store_finished", store="walmart", status=r.status, read=r.read, unavailable=r.unavailable,
+                      failed=r.failed, skipped=r.skipped, pages=0)
+            results.append(r)
+        with (open_profile(settings.browser, headless=headless) if browser_stores else nullcontext()) as ctx:
+            page = (ctx.pages[0] if ctx.pages else ctx.new_page()) if ctx is not None else None
+            for store in browser_stores:
                 sel = selectors[store]
                 order = items[:]
                 rng.shuffle(order)

@@ -1,6 +1,8 @@
 """The local web app: Review, Items, Item detail and Runs pages (FastAPI + Jinja2 + HTMX)."""
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterator
@@ -24,10 +26,13 @@ from arbiter.review import (
     CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, latest_run, local,
     product_urls, read_log, run_progress, warnings_of,
 )
+from arbiter.stores.base import ParseError
+from arbiter.stores.walmart_file import parse_walmart_list_file
 from arbiter.web.jobs import Launcher
 
 HERE = Path(__file__).resolve().parent
 LOOPBACK = ("127.0.0.1", "localhost")
+MAX_UPLOAD_BYTES = 2_000_000
 ITEM_FIELDS = ("name", "category", "amazon_asin", "walmart_item_id", "amazon_size", "walmart_size",
                "size_unit", "default_qty", "notes")
 
@@ -142,6 +147,38 @@ def create_app(
                         progress=None, starting=launcher.run_active(), failure=None, newer=None)
         launcher.start_run(store or None)
         return page(request, "_progress.html", progress=None, starting=True, failure=None, newer=None, shown=shown)
+
+    @app.post("/runs/upload-walmart", response_class=HTMLResponse)
+    async def runs_upload_walmart(request: Request, file: UploadFile = File(...), store: str = Form(""),
+                                  s: Session = Depends(db)):
+        """Start a run whose Walmart prices come from the list file the user exported."""
+        def reply(status: int, **ctx) -> HTMLResponse:
+            return page(request, "_upload_result.html", status_code=status, **ctx)
+
+        if store == "amazon":
+            return reply(400, error="Choose Both stores or Walmart only to use a Walmart List file.")
+        if store not in ("", "walmart"):
+            raise HTTPException(400, "store must be amazon or walmart")
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            return reply(400, error="That file is too big to be a Walmart List export.")
+        name = Path(file.filename or "walmart-list.tsv").name
+        try:
+            read = parse_walmart_list_file(data.decode("utf-8-sig"), name)
+        except UnicodeDecodeError:
+            return reply(400, error="The file is not UTF-8 text.")
+        except ParseError as e:
+            return reply(400, error=f"Not used: {e}.")
+        if launcher.run_active() or current_run(s) is not None:
+            return reply(409, error="A run is already in progress; upload the file again when it finishes.")
+
+        saved = data_dir / "uploads" / f"{datetime.now():%Y%m%dT%H%M%S}_{re.sub(r'[^A-Za-z0-9._-]', '_', name)}"
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_bytes(data)
+        tracked = catalog.list_items(s, include_inactive=False)
+        missing = [i for i in tracked if i.walmart_item_id not in read.offers]
+        launcher.start_run(store or None, walmart_file=saved)
+        return reply(200, read=read, filename=name, missing=missing, tracked=len(tracked), both=store == "")
 
     @app.post("/login", response_class=HTMLResponse)
     def open_login(s: Session = Depends(db)):

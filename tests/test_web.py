@@ -23,8 +23,9 @@ class FakeLauncher:
     def run_active(self):
         return self.active
 
-    def start_run(self, store=None):
+    def start_run(self, store=None, walmart_file=None):
         self.runs.append(store)
+        self.walmart_file = walmart_file
         self.active = True
 
     def run_failure(self):
@@ -212,3 +213,35 @@ def test_csv_import_export(client):
     assert len(r.text.splitlines()) == 6
     r = client.post("/items/import", files={"file": ("bad.csv", b"name,bogus\nx,y\n", "text/csv")})
     assert r.status_code == 400 and "unknown columns" in r.text
+
+
+def test_upload_walmart_list_starts_a_run(client, launcher, s, tmp_path):
+    add_item(s, ItemIn(name="Raspberries", amazon_asin="B00EXAMPL1", walmart_item_id="10543665",
+                       amazon_size=D(12), walmart_size=D(12), size_unit="oz"))
+    add_item(s, ItemIn(name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
+                       amazon_size=D(1), walmart_size=D(1), size_unit="oz"))
+    assert "Upload Walmart List" in client.get("/").text
+    data = (FIXTURES / "Walmart-List-2026-12-07.tsv").read_bytes()
+    r = client.post("/runs/upload-walmart", data={"store": ""},
+                    files={"file": ("Walmart-List-2026-12-07.tsv", data, "text/tab-separated-values")})
+    assert r.status_code == 200 and "Read 63 items" in r.text and "Amazon only" in r.text
+    assert "1 of your 2 tracked items are not in the file" in r.text and "Not listed" in r.text
+    assert launcher.runs == [None]
+    saved = launcher.walmart_file
+    assert saved.parent == tmp_path / "data" / "uploads" and saved.read_bytes() == data
+    assert saved.name.endswith("_Walmart-List-2026-12-07.tsv")
+
+    r = client.post("/runs/upload-walmart", data={"store": "walmart"}, files={"file": ("w.tsv", data, "text/plain")})
+    assert r.status_code == 409 and len(launcher.runs) == 1
+
+
+def test_upload_walmart_list_errors(client, launcher):
+    good = "Walmart ID\tPrice\n1111\t$4\n".encode()
+    r = client.post("/runs/upload-walmart", files={"file": ("x.tsv", "Name\tPrice\nMilk\t$4\n".encode(), "text/plain")})
+    assert r.status_code == 400 and "Walmart ID and Price" in r.text
+    r = client.post("/runs/upload-walmart", data={"store": "amazon"}, files={"file": ("x.tsv", good, "text/plain")})
+    assert r.status_code == 400 and "Walmart only" in r.text
+    r = client.post("/runs/upload-walmart", files={"file": ("x.tsv", bytes([0xFF, 0xFE, 0x41]), "text/plain")})
+    assert r.status_code == 400 and launcher.runs == []
+    r = client.post("/runs/upload-walmart", data={"store": "walmart"}, files={"file": ("x.tsv", good, "text/plain")})
+    assert r.status_code == 200 and "browser is not opened" in r.text and launcher.runs == ["walmart"]

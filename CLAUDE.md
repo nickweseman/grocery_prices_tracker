@@ -3,7 +3,7 @@ The spec is SPEC.md; build one phase at a time.
 ## Status
 - Phase 1 (skeleton and pricing core): done.
 - Phase 2 (browser and price reading): done 2026-12-07. Amazon reads one product page per item; Walmart reads all items from ONE Walmart List page (`walmart.list_url` in config.yaml) because Walmart's bot check blocks the automated browser on the second product page. SPEC.md records this and the other approved changes.
-- Phase 3 (web app: review, items, runs): built 2026-12-07, waiting for the user's live check (add an item by pasting two URLs, then a full run on the review screen). Web code is in `arbiter/web/`; runs now store `evaluations` (`arbiter/evaluate.py`); `arbiter evaluate` backfills older runs. The Add form's fetch reads the Amazon page only; the Walmart size is typed by hand.
+- Phase 3 (web app: review, items, runs): built 2026-12-07, waiting for the user's live check (add an item by pasting two URLs, then a full run on the review screen). Web code is in `arbiter/web/`; runs now store `evaluations` (`arbiter/evaluate.py`); `arbiter evaluate` backfills older runs. The Add form's fetch reads the Amazon page only; the Walmart size is typed by hand. "Upload Walmart List" (review page) takes Walmart prices from the TSV the user's bookmarklet exports (`arbiter/stores/walmart_file.py`, `arbiter run --walmart-file`); the user's list has 65 items over 4 pages, and an automated list read gets page 1 only.
 - Next: Phase 4 (cart step and filler pass). The review page already renders the approve boxes, winner overrides and quantities, but nothing saves them yet.
 
 ## Working rules
@@ -26,5 +26,5 @@ The spec is SPEC.md; build one phase at a time.
 - A one-store re-run (e.g. Walmart after a block) is its own run, so its review shows the other store as "not checked". Not yet decided whether the review should combine it with the same morning's other store.
 - Phase 6 still owes the item-detail price chart and the review sparklines.
 - Walmart block rate is unmeasured; check it once daily runs start (Phase 5).
-- Not verified on live pages: Subscribe & Save, coupons, Walmart Cash (waived for Phase 2); Walmart lists over 20 items; a single run that reads both stores.
+- Not verified on live pages: Subscribe & Save, coupons, Walmart Cash (waived for Phase 2); Walmart List upload on a real run; a single run that reads both stores.
 - Browser profile lives under OneDrive; the user chose not to move it for now.

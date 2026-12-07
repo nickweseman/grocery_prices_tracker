@@ -6,9 +6,10 @@ all tracked items and reads every price from it.
 
 The page embeds the list in script#__NEXT_DATA__ at
 props.pageProps.initialData.data.shoppingListDetails. Walmart serves 20 items per
-page; while scrolling, any further items the page fetches for itself are picked up
-from its own JSON responses (no extra page loads). If fewer items are read than the
-list holds, the result says so.
+page and the list is paginated (numbered pages), so this reads page 1 only; any items
+the page fetches for itself while scrolling are still picked up. If fewer items are
+read than the list holds, the result says so. Longer lists use the Walmart List upload
+(stores/walmart_file.py).
 """
 from __future__ import annotations
 

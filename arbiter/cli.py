@@ -270,6 +270,8 @@ def run(
     items: Optional[str] = typer.Option(None, "--items", help="Item IDs, e.g. 3,7 (default: all active)"),
     save_html: bool = typer.Option(False, "--save-html", help="Save every product page's HTML to data/debug/<run>/pages"),
     trigger: str = typer.Option("manual", "--trigger", hidden=True),
+    walmart_file: Optional[Path] = typer.Option(
+        None, "--walmart-file", help="Take Walmart prices from this exported Walmart List file instead of the browser"),
     db: Path = DbOpt,
     config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
 ):
@@ -281,6 +283,18 @@ def run(
     if store is not None and store not in STORES:
         _fail("--store must be amazon or walmart")
     stores = [store] if store else list(STORES)
+    walmart_list = None
+    if walmart_file is not None:
+        from arbiter.stores.base import ParseError
+        from arbiter.stores.walmart_file import parse_walmart_list_file
+
+        if "walmart" not in stores:
+            _fail("--walmart-file needs Walmart in the run (leave out --store, or use --store walmart)")
+        try:
+            walmart_list = parse_walmart_list_file(
+                walmart_file.read_text(encoding="utf-8-sig"), walmart_file.name)
+        except (OSError, UnicodeDecodeError, ParseError) as e:
+            _fail(f"Walmart list file: {e}")
     settings = load_settings(config)
     sel = load_selectors()
     ids = _parse_ids(items)
@@ -306,6 +320,7 @@ def run(
                 result = run_price_check(
                     s, settings, sel, stores=stores, item_ids=ids, trigger=trigger,
                     headless=headless or None, save_html=save_html, echo=echo,
+                    walmart_list=walmart_list, walmart_source=walmart_file.name if walmart_file else None,
                 )
                 typer.echo(f"\nRun {result.run_id}: {result.status}")
                 if result.error_summary:

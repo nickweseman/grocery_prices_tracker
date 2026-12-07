@@ -53,10 +53,12 @@ class Launcher:
     def run_active(self) -> bool:
         return self.run_proc is not None and self.run_proc.poll() is None
 
-    def start_run(self, store: str | None = None) -> None:
+    def start_run(self, store: str | None = None, walmart_file: Path | None = None) -> None:
         args = ["run", "--db", str(self.db_path), "--config", str(self.config_path)]
         if store:
             args += ["--store", store]
+        if walmart_file is not None:
+            args += ["--walmart-file", str(walmart_file)]
         self.run_proc = self._spawn(args, "web-run.out")
 
     def run_failure(self) -> str | None:

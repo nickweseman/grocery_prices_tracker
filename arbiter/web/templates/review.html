@@ -27,7 +27,15 @@
     </select>
     <button type="submit" title="Opens Edge on this computer and reads today's prices">Run now</button>
   </form>
+  {# The file picker opens from the button; choosing a file starts the run with Walmart prices from it. #}
+  <form id="walmart-upload" hx-post="/runs/upload-walmart" hx-encoding="multipart/form-data" hx-target="#upload-msg"
+        hx-swap="innerHTML" hx-include="[name='store']" hx-trigger="change from:#walmart-file">
+    <input type="file" id="walmart-file" name="file" accept=".tsv,.txt,.csv,text/tab-separated-values" hidden>
+    <button type="button" class="secondary" onclick="this.form.reset(); document.getElementById('walmart-file').click()"
+            title="Use the Walmart List file your bookmarklet saved, instead of reading Walmart in the browser">Upload Walmart List</button>
+  </form>
 </div>
+<div id="upload-msg"></div>
 
 <div id="progress" hx-get="/runs/current{% if rv %}?shown={{ rv.run.id }}{% endif %}" hx-trigger="every 3s" hx-swap="innerHTML"></div>
 
