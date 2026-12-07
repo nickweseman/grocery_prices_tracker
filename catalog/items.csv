@@ -6,7 +6,7 @@ id,name,category,active,amazon_asin,walmart_item_id,amazon_size,walmart_size,siz
 5,Half & Half 32 fl oz,Dairy,true,B07WSCNX9Q,10450338,32,32,fl_oz,1,sizes unconfirmed (from Walmart title),2026-12-07 18:51:28
 6,"Extra Large White Eggs, Grade A, 12 Ct",,true,B0FBNVS43Q,145051970,12,12,count,1,,2026-12-07 20:06:30
 7,"2% Reduced Fat Milk, Half Gallon, 64 Fl Oz",,true,B07DGSL8FX,10450119,64,64,fl_oz,1,,2026-12-07 20:27:12
-8,"Vlasic Pickle Spears, 24. fl. oz.",,true,B084SB82QP,10308868,24,24,oz,1,,2026-12-07 20:30:11
+8,"Vlasic Pickle Spears, 24. fl. oz.",,true,B084SB82QP,10308868,24,24,fl_oz,1,,2026-12-07 20:30:11
 9,"Claussen Pickle Spears, 24 oz",,true,B000XGF4UM,10448056,24,24,fl_oz,1,,2026-12-07 20:31:26
 10,"WHEAT THINS Original Flavor, Party Size, 20 oz",,true,B08LWYX3B2,357578452,20,20,oz,1,,2026-12-07 20:34:19
 11,"Farm Rich Breaded Mozzarella Cheese Sticks, 48 oz",,true,B0C4QTL73K,3772509186,48,48,oz,1,,2026-12-07 20:37:12
@@ -31,7 +31,7 @@ id,name,category,active,amazon_asin,walmart_item_id,amazon_size,walmart_size,siz
 30,"Baby-Cut Carrots, 2 lb Bag",,true,B07XW1681L,10451316,32,32,oz,1,,2026-12-07 21:16:25
 31,"Carrot Chips, 1 lb, Bag",,true,B07XW1KZFZ,44391001,16,16,oz,1,,2026-12-07 21:17:31
 32,"A&W Zero Sugar Root Beer, 12 fl oz, 12 Pack",,true,B008D5TTJ2,17619868,144,144,fl_oz,1,,2026-12-07 21:19:07
-33,"A&W Zero Sugar Root Beer, 2 L Bottle",,true,B008D5TTJ2,16777402,144,72,fl_oz,1,,2026-12-07 21:20:51
+33,"A&W Zero Sugar Root Beer, 2 L Bottle",,true,B008D5TTJ2,16777402,144,67.6,fl_oz,1,,2026-12-07 21:20:51
 34,"A&W Zero Sugar Root Beer, 16.9 fl oz, 6 Pack Bottles",,true,B008D5TTJ2,16627505,144,101.4,fl_oz,1,,2026-12-07 21:21:40
 35,"Dr Pepper, 12 fl oz, 12 Pack Cans",,true,B000R9COOY,10452492,144,144,fl_oz,1,,2026-12-07 21:22:55
 36,"Dr Pepper, 16.9 fl oz, 6 Pack Bottles",,true,B000R9COOY,15136784,144,101.4,fl_oz,1,,2026-12-07 21:23:43
@@ -44,15 +44,15 @@ id,name,category,active,amazon_asin,walmart_item_id,amazon_size,walmart_size,siz
 43,"Oven Roasted Turkey Breast, 9 oz",,true,B07YVMY31Y,10315853,9,9,oz,1,,2026-12-07 21:37:06
 44,"Oven Roasted Turkey Breast, 16 oz",,true,B0D642R2ZQ,47394316,16,16,oz,1,,2026-12-07 21:37:38
 45,"Smoked Turkey Breast, 32 oz Bag",,true,B07YVNB3DW,352824997,9,32,oz,1,,2026-12-07 21:39:58
-46,"Mission Super Soft Flour Tortillas, Soft Taco Size, 10 Count",,true,B00BM0ZUDY,10309357,35,17.5,oz,1,,2026-12-07 21:42:22
-47,"Mission Carb Balance Flour Tortillas, Soft Taco Size, 8 Count",,true,B0065MZU6G,19757985,12,12,oz,1,,2026-12-07 21:43:56
+46,"Mission Super Soft Flour Tortillas, Soft Taco Size, 10 Count",,true,B00BM0ZUDY,10309357,20,10,count,1,,2026-12-07 21:42:22
+47,"Mission Carb Balance Flour Tortillas, Soft Taco Size, 8 Count",,true,B0065MZU6G,19757985,8,8,count,1,,2026-12-07 21:43:56
 48,"Pepperidge Farm Farmhouse Sourdough Bread, 24 oz Bag",,true,B00060N3Y4,10452846,24,24,oz,1,,2026-12-07 21:44:53
 49,"Blueberries, 16 oz (Frozen)",,true,B08YJ3D6CQ,13252699,16,16,oz,1,,2026-12-07 21:53:59
 50,"Blueberries, 40 oz (Frozen)",,true,B0BZTNLTXC,700604894,48,40,oz,1,,2026-12-07 21:54:34
 51,"Blueberries, 48 oz (Frozen)",,true,B0BZTNLTXC,32252308,48,48,oz,1,,2026-12-07 21:55:06
 52,"Whole Berry Medley, 16 oz (Frozen)",,true,B08YJ3539H,10543668,16,16,oz,1,,2026-12-07 21:58:37
 53,"Whole Strawberries, 16 oz (Frozen)",,true,B08YJ35DJZ,10543663,16,16,oz,1,,2026-12-07 21:59:43
-54,"Sliced Strawberries, 48 Oz, Frozen",,true,B08YHYHTNS,672666564,16,64,oz,1,,2026-12-07 22:00:38
+54,"Sliced Strawberries, 64 Oz, Frozen",,true,B08YHYHTNS,672666564,16,64,oz,1,,2026-12-07 22:00:38
 55,"Mango Chunks, 16 oz (Frozen)",,true,B08YHT8GTX,31712522,16,16,oz,1,,2026-12-07 22:01:27
 56,"Mango Chunks, 48 oz (Frozen)",,true,B08YHT8GTX,46807534,16,48,oz,1,,2026-12-07 22:01:58
 57,"Tropical Fruit Blend, 48 oz (Frozen)",,true,B08YHZ9TT1,26501638,16,48,oz,1,,2026-12-07 22:03:20
