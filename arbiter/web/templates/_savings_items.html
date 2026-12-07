@@ -1,0 +1,20 @@
+{# One run's Amazon cart items and what each saved against buying at Walmart. #}
+<table>
+  <thead><tr>
+    <th>Item</th><th class="num">Qty</th><th class="num">Amazon</th><th class="num">Walmart</th><th class="num">Saved</th><th></th>
+  </tr></thead>
+  <tbody>
+  {% for i in savings.items %}
+    <tr>
+      <td><a href="/items/{{ i.item_id }}">{{ i.name }}</a></td>
+      <td class="num">{{ i.qty }}</td>
+      <td class="num">{{ i.amazon_unit|cents }}</td>
+      <td class="num">{{ i.walmart_unit|cents }}</td>
+      <td class="num{% if i.saved < 0 %} bad{% endif %}">{{ i.saved|money }}</td>
+      <td class="small muted">{{ i.note or '' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><th colspan="4">Total</th><th class="num">{{ savings.total|money }}</th><th></th></tr></tfoot>
+</table>
+<p class="small muted">Prices are per unit after coupons, Walmart Cash and card cashback. Saved = (Walmart − Amazon) × Amazon size × quantity.</p>

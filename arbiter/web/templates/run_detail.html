@@ -18,6 +18,13 @@
   </dl>
 </div>
 
+<h2>Savings <span class="muted small">(against buying at Walmart)</span></h2>
+{% if savings.items %}
+  {% include "_savings_items.html" %}
+{% else %}
+  <p class="muted">Nothing from this run was added to the Amazon cart.</p>
+{% endif %}
+
 <h2>Log</h2>
 {% if events %}
 <table>

@@ -17,6 +17,7 @@
 {% set rv = review %}
 <div class="row">
   <h1>Review</h1>
+  <a class="small" href="/savings" title="Estimated savings against buying everything at Walmart">Saved to date: {{ saved_to_date|money }}</a>
   <span class="spacer"></span>
   <form hx-post="/runs/start" hx-target="#progress" hx-swap="innerHTML" class="row">
     {% if rv %}<input type="hidden" name="shown" value="{{ rv.run.id }}">{% endif %}

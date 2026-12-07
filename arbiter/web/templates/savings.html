@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% set active = 'savings' %}
+{% block title %}Savings{% endblock %}
+{% block content %}
+<h1>Savings</h1>
+<p class="muted">Estimated savings against buying everything at Walmart. An item counts once it is added to the
+  Amazon cart, and is assumed bought. Saved = (Walmart price − Amazon price) per unit, after coupons, Walmart Cash
+  and card cashback, × the Amazon size × quantity. It is negative when an item went to Amazon at a higher price
+  (for example to reach the free-delivery minimum).</p>
+
+<div class="panel">
+  <dl class="kv">
+    <dt>Saved to date</dt><dd><b>{{ history.total|money }}</b></dd>
+    <dt>Runs with Amazon orders</dt><dd>{{ history.runs|length }}</dd>
+  </dl>
+</div>
+
+{% if not history.runs %}
+  <p class="muted">Nothing has been added to the Amazon cart yet, so there are no savings to show. Adding approved
+    items to the carts arrives with the cart step (Phase 4).</p>
+{% else %}
+<h2>By month</h2>
+<table>
+  <thead><tr><th>Month</th><th class="num">Runs</th><th class="num">Items</th><th class="num">Saved</th></tr></thead>
+  <tbody>
+  {% for m in history.months %}
+    <tr><td>{{ m.label }}</td><td class="num">{{ m.runs }}</td><td class="num">{{ m.items }}</td><td class="num">{{ m.saved|money }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>By run</h2>
+<table>
+  <thead><tr><th class="num">Run</th><th>Date</th><th class="num">Amazon items</th><th class="num">Saved</th><th class="num">Running total</th></tr></thead>
+  <tbody>
+  {% set ns = namespace(running=history.total) %}
+  {% for r in history.runs %}
+    <tr>
+      <td class="num"><a href="/runs/{{ r.run.id }}">{{ r.run.id }}</a></td>
+      <td>{{ r.run.started_at|when }}</td>
+      <td class="num">{{ r.items|length }}</td>
+      <td class="num{% if r.total < 0 %} bad{% endif %}">{{ r.total|money }}</td>
+      <td class="num">{{ ns.running|money }}</td>
+    </tr>
+    {% set ns.running = ns.running - r.total %}
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

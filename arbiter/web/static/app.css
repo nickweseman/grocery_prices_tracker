@@ -40,6 +40,7 @@ tr.dim td { color: var(--muted); }
 .note { padding: .6rem .8rem; border-radius: 6px; background: #eef3f8; margin: .6rem 0; }
 .note.warn { background: var(--warn-bg); color: var(--warn); }
 .note.bad { background: var(--bad-bg); color: var(--bad); }
+td.bad { color: var(--bad); }
 .note ul { margin: .3rem 0 0; padding-left: 1.2rem; }
 button, .button { font: inherit; padding: .4rem .9rem; border-radius: 5px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; text-decoration: none; display: inline-block; }
 button.secondary, .button.secondary { background: var(--panel); color: var(--accent); }

@@ -26,6 +26,7 @@ from arbiter.review import (
     CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, latest_run, local,
     product_urls, read_log, run_progress, warnings_of,
 )
+from arbiter.savings import run_savings, run_totals, savings_history
 from arbiter.stores.base import ParseError
 from arbiter.stores.walmart_file import parse_walmart_list_file
 from arbiter.web.jobs import Launcher
@@ -40,7 +41,10 @@ ITEM_FIELDS = ("name", "category", "amazon_asin", "walmart_item_id", "amazon_siz
 # ---- template filters -------------------------------------------------------------
 
 def money(v) -> str:
-    return "–" if v is None else f"${Decimal(v):.2f}"
+    if v is None:
+        return "–"
+    d = Decimal(v)
+    return f"−${-d:.2f}" if d < 0 else f"${d:.2f}"
 
 
 def cents(v) -> str:
@@ -123,7 +127,8 @@ def create_app(
         if run is not None and r is None:
             raise HTTPException(404, f"No run {run}")
         rv = build_review(s, r, settings, sel) if r is not None else None
-        return page(request, "review.html", review=rv, settings=settings)
+        return page(request, "review.html", review=rv, settings=settings,
+                    saved_to_date=savings_history(s, settings).total)
 
     @app.get("/runs/current", response_class=HTMLResponse)
     def runs_current(request: Request, shown: int | None = None, s: Session = Depends(db)):
@@ -201,7 +206,8 @@ def create_app(
         stores: dict[int, list[str]] = {}
         for run_id, store in s.execute(select(Observation.run_id, Observation.store).distinct()):
             stores.setdefault(run_id, []).append(store)
-        return page(request, "runs.html", runs=runs, counts=counts, stores=stores, duration=fmt_duration)
+        return page(request, "runs.html", runs=runs, counts=counts, stores=stores, duration=fmt_duration,
+                    saved=run_totals(s, load_settings(config_path)))
 
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
     def run_detail(request: Request, run_id: int, s: Session = Depends(db)):
@@ -212,7 +218,12 @@ def create_app(
         for e in events:
             e["details"] = ", ".join(f"{k}={v}" for k, v in e.items() if k not in ("ts", "event"))
         return page(request, "run_detail.html", run=run, events=events,
-                    duration=fmt_duration(run.started_at, run.finished_at))
+                    duration=fmt_duration(run.started_at, run.finished_at),
+                    savings=run_savings(s, run, load_settings(config_path)))
+
+    @app.get("/savings", response_class=HTMLResponse)
+    def savings_page(request: Request, s: Session = Depends(db)):
+        return page(request, "savings.html", history=savings_history(s, load_settings(config_path)))
 
     # ---- Items --------------------------------------------------------------------
 

@@ -242,6 +242,16 @@ Every evaluated item appears on one review screen; nothing reaches a cart until 
 5. The app opens the browser, clips coupons, and adds items to each cart.
 6. A results panel lists what was added, what failed, final cart subtotals, and links to open each cart.
 
+## Estimated savings
+
+Approved 2026-12-07. Savings are measured against the user's old habit of buying everything at Walmart (`arbiter/savings.py`).
+
+- An item counts once the cart step adds it to the Amazon cart (a `cart_plans` row for Amazon with `added_ok`), and is assumed bought. Items added to the Walmart cart are the baseline and save nothing.
+- Per item: Walmart's price for the same amount (scaled from the Walmart size to the Amazon size) minus the Amazon one-time cart price, both after coupons, Walmart Cash and card cashback, times the quantity, rounded half up to the cent. Prices are that run's observations.
+- Negative when Amazon cost more (a filler move or a manual winner override). $0, with a note, when Walmart had no price that day or the units do not compare.
+- Computed from saved data when shown, not stored, so `arbiter evaluate` or a fixed catalog size changes past figures too.
+- Shown on a Savings page (total to date, by month, by run with a running total), a Saved column on Runs, a per-item table on each run's page, and "Saved to date" on the review page. Nothing counts until the cart step (Phase 4) adds items.
+
 ## Cart building and free-shipping filler pass
 
 After approval, the filler pass tries to get the Amazon cart to at least $25 and the Walmart cart to at least $35, first by moving near-tie items between stores, then by suggesting extra items, and flags any cart it cannot fill. Both minimums and the near-tie tolerance (default 1% edge) are config values.
@@ -313,7 +323,8 @@ Browser work started from the web app ("Run now", the Add form's fetch, "Open br
 | Cart results | Per-item add results, coupon clips, final subtotals vs. minimums, links to open each cart |
 | Items | Catalog list with search and active filter; Add, Edit, Deactivate, Delete; CSV import and export |
 | Item detail | Price-history chart (effective ¢/oz at each store over time), current tiers, all observations, product links |
-| Runs | List of past runs with status, duration, counts per tier, and the log for each |
+| Runs | List of past runs with status, duration, counts per tier, estimated savings, and the log and savings for each |
+| Savings | Estimated savings against buying at Walmart: total to date, by month, by run (see Estimated savings) |
 | Settings | Every config value from the next section, editable, with a "Reset to default" per field |
 
 Live progress: while a run is in progress, the Review page shows a progress bar (store, item n of N) fed by polling a `/runs/current` endpoint every 3 seconds.

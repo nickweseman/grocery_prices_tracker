@@ -4,6 +4,7 @@ The spec is SPEC.md; build one phase at a time.
 - Phase 1 (skeleton and pricing core): done.
 - Phase 2 (browser and price reading): done 2026-12-07. Amazon reads one product page per item; Walmart reads all items from ONE Walmart List page (`walmart.list_url` in config.yaml) because Walmart's bot check blocks the automated browser on the second product page. SPEC.md records this and the other approved changes.
 - Phase 3 (web app: review, items, runs): built 2026-12-07, waiting for the user's live check (add an item by pasting two URLs, then a full run on the review screen). Web code is in `arbiter/web/`; runs now store `evaluations` (`arbiter/evaluate.py`); `arbiter evaluate` backfills older runs. The Add form's fetch reads the Amazon page only; the Walmart size is typed by hand. "Upload Walmart List" (review page) takes Walmart prices from the TSV the user's bookmarklet exports (`arbiter/stores/walmart_file.py`, `arbiter run --walmart-file`); the user's list has 65 items over 4 pages, and an automated list read gets page 1 only.
+- Estimated savings (2026-12-07, `arbiter/savings.py`, Savings page): against buying at Walmart, counted from Amazon `cart_plans` rows with `added_ok`. Always $0 until Phase 4 writes those rows.
 - Next: Phase 4 (cart step and filler pass). The review page already renders the approve boxes, winner overrides and quantities, but nothing saves them yet.
 
 ## Working rules
