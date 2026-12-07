@@ -1,0 +1,42 @@
+cashback:
+  amazon: 0.05
+  walmart: 0.02625
+
+minimums:
+  amazon: 25.00
+  walmart: 35.00
+
+tiers:
+  strong_buy_edge: 0.10
+  buy_edge: 0.04
+  preselect: [strong_buy, buy]
+
+history:
+  min_obs: 8
+  great_pct: 0.20
+  high_pct: 0.20
+  window_days: 365
+
+filler:
+  tolerance: 0.01        # edge at or below this counts as a near-tie
+  max_moves: 4
+
+browser:
+  channel: msedge
+  profile_dir: data/browser-profile
+  headless: false
+  page_delay_sec: [6, 15]
+  burst_pause_sec: [30, 90]
+  burst_every_pages: [8, 12]
+  max_pages_per_store: 60
+
+schedule:
+  daily_at: "06:00"
+  blocked_retry_min: 20
+
+web:
+  host: 127.0.0.1
+  port: 8765
+
+sanity:
+  max_price_jump: 0.50   # flag changes over 50% since last run

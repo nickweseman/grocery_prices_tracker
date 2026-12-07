@@ -1,0 +1,26 @@
+# Install with:  .venv\Scripts\python -m pip install -r requirements.txt
+# Pinned versions known to pass the test suite. The last line installs this project
+# (and the `arbiter` command) in editable mode; run from the project root.
+alembic==1.20.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+colorama==0.4.6
+iniconfig==2.3.1
+Mako==1.4.3
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+packaging==26.4
+pluggy==1.7.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+pytest==9.2.0
+PyYAML==6.0.4
+rich==15.0.0
+shellingham==1.5.4
+SQLAlchemy==2.1.10
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+-e .

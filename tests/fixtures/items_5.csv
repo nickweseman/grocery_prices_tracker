@@ -1,0 +1,6 @@
+name,category,active,amazon_asin,walmart_item_id,amazon_size,walmart_size,size_unit,default_qty,notes
+Peanut butter creamy 40 oz,Pantry,true,B00EXAMPL1,10450114,40,40,oz,1,
+Whole milk 1 gal,Dairy,true,https://www.amazon.com/Whole-Milk/dp/B00EXAMPL2?almBrandId=QW1hem9uIEZyZXNo,https://www.walmart.com/ip/Great-Value-Whole-Milk-1-Gallon-128-fl-oz/10450115,128,128,fl_oz,2,glass vs plastic jug
+Paper towels 12 rolls,Household,true,B00EXAMPL3,https://www.walmart.com/ip/123456789,12,12,count,1,
+Large eggs 18 ct,Dairy,yes,B00EXAMPL4,55555555,18,18,count,1,
+Coffee ground 24.2 oz,Pantry,false,B00EXAMPL5,987654321,24.2,30.5,oz,1,Walmart size is larger

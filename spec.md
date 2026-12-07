@@ -1,0 +1,433 @@
+# Grocery Price Arbiter — App Specification
+
+Dec 7, 2026 · @Nick Weseman
+
+## Overview
+
+Grocery Price Arbiter is a local Windows 11 app that prices each tracked grocery item at Amazon grocery delivery and Walmart delivery, picks the cheaper store after card cashback, and fills both carts once the user approves. It runs unattended at 6:00 AM so a review screen is ready by 7:30 AM, and it can also be started by hand.
+
+**Goals**
+
+- Compare every in-scope item across both stores on a cents-per-ounce (or cents-per-count) basis, after coupons, Subscribe & Save, Walmart Cash and card cashback.
+- Rate each item on two independent axes: cross-store edge (which store wins and by how much) and historical value (how today's price compares to this item's own past prices).
+- Present everything on a review screen; add only approved items to the Amazon and Walmart carts.
+- Run a filler pass so the Amazon cart clears $25 and the Walmart cart clears $35, or flag the shortfall.
+- Store every observed price so the historical axis improves with each run.
+
+**Non-goals**
+
+- Never click checkout, place an order, enter payment details or change account settings.
+- Never create or modify Subscribe & Save subscriptions; S&S winners are listed for the user to handle by hand.
+- No store pickup pricing, delivery-fee math or tip math (delivery costs are already paid separately).
+- No paid data services (no Keepa) and no cloud hosting.
+- Single user, single machine; no accounts, auth or multi-household support.
+
+## Architecture and tech stack
+
+Everything runs on the user's Windows 11 PC: a scheduled Python job reads prices through a signed-in Edge profile, stores them in SQLite, and a local web app shows the review screen and drives the cart step through the same browser.
+
+&#91;embedded content: system architecture · 9 parts\]
+
+The price check and the cart step are separate jobs; the cart step only runs after approval on the web app.
+
+| Layer | Choice |
+| --- | --- |
+| Language | Python 3.12 in a project `.venv`, dependencies installed with pip from `requirements.txt` (pinned) and `pyproject.toml` |
+| Browser automation | Playwright for Python, Microsoft Edge with a persistent profile |
+| Storage | SQLite, SQLAlchemy 2, Alembic |
+| Web app | FastAPI, Jinja2, HTMX, Chart.js |
+| CLI | Typer |
+| Config | YAML validated with Pydantic |
+| Scheduling | Windows Task Scheduler via `schtasks` |
+| Notifications | Windows toast (`windows-toasts` package) |
+| Tests | pytest |
+
+Walmart is read locally too rather than through an AI connector: one pipeline is simpler to keep working than two, and a connector would not see the user's local delivery prices or carts.
+
+## Data model and item catalog
+
+The catalog is a list of explicit item pairs, each tying one Amazon ASIN to one Walmart item ID; nothing is ever matched by product name. All data lives in one SQLite file, `data/arbiter.db`, accessed through SQLAlchemy with Alembic migrations.
+
+**Tables**
+
+| Table | Purpose | Key columns |
+| --- | --- | --- |
+| `items` | One row per tracked product pair | `id`, `name`, `category`, `active` (bool), `amazon_asin`, `walmart_item_id`, `amazon_size`, `walmart_size`, `size_unit` (`oz`, `fl_oz`, `count`), `default_qty`, `notes`, `created_at` |
+| `runs` | One row per job run | `id`, `started_at`, `finished_at`, `trigger` (`schedule` or `manual`), `status`, `error_summary` |
+| `observations` | Every price seen, never overwritten | `id`, `run_id`, `item_id`, `store`, `available` (bool), `list_price`, `sns_price`, `coupon_type` (`pct`, `amount`, none), `coupon_value` (`pct` stored as a fraction: 0.15 = 15%), `coupon_applies_to_sns` (bool, Amazon only: the page shows the coupon also applies to the S&S price), `walmart_cash`, `sold_by`, `raw_size_text`, `scraped_at`, `parse_warnings` |
+| `evaluations` | Derived result per item per run | `run_id`, `item_id`, `amazon_effective_unit`, `walmart_effective_unit`, `winner`, `winner_channel` (`cart` or `sns`), `edge_pct`, `cross_tier`, `hist_percentile`, `hist_tier`, `hist_n` |
+| `cart_plans` | What the user approved and where it went | `run_id`, `item_id`, `store`, `qty`, `source` (`approved` or `filler`), `added_ok`, `added_at`, `error` |
+
+Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. When the two listings use different units (ounces vs fluid ounces, or count vs weight), the item is flagged `unit_mismatch` and excluded from automatic comparison until the user fixes the sizes.
+
+`evaluations` is keyed by (`run_id`, `item_id`) and `cart_plans` by (`run_id`, `item_id`, `store`); neither has a separate `id` column. Money, sizes and rates are stored as exact decimals.
+
+**Adding and editing items**
+
+- The Items page has an Add form: paste an Amazon URL or ASIN and a Walmart URL or item ID. The app extracts the IDs from URLs, fetches both product pages once, and pre-fills name, sizes and current prices.
+- The user confirms or corrects the parsed sizes before saving; sizes are never trusted silently.
+- Items can be deactivated (kept with their history) or deleted (history removed after a confirm).
+- Import and export as CSV with the same columns as `items`, so the one-time setup from the Walmart Reorder tab can be done in a spreadsheet.
+
+**One-time seeding**
+
+The user exports or copies the Walmart Reorder list, finds the matching Amazon ASIN for each, and imports the CSV. Expected size: up to roughly 40 items.
+
+## Price collection and bot-detection strategy
+
+Prices are read by driving a real, headed Microsoft Edge (or Chrome) window through Playwright, using a dedicated persistent browser profile that the user has signed into Amazon and Walmart once. Because grocery prices are local, both sessions must be signed in with the user's delivery address selected; every page read happens in that context.
+
+**Browser setup**
+
+- Playwright `launch_persistent_context` with `channel="msedge"` and `user_data_dir=data/browser-profile`, a profile used only by this app.
+- Headed by default; `--headless` flag exists but is off. Normal window size (e.g. 1400×900), real locale `en-US`, timezone `America/Chicago`.
+- No stealth plugins, spoofed user agents or fingerprint tricks: the profile is a genuine, long-lived, signed-in browser, which is the main defense.
+- A `login` command opens the profile and waits while the user signs in to both sites and sets the delivery address. Sessions are expected to last weeks.
+
+**Human-like pacing**
+
+- One store at a time, one tab, items in random order each run.
+- Random wait of 6–15 seconds between product pages, with a 30–90 second pause after every 8–12 pages.
+- Scroll the page a little and wait for the price block before reading it.
+- Hard cap per run: 60 product pages per store (about 40 items plus retries). Typical run length: 15–25 minutes.
+
+**Reading prices**
+
+- Each store has its own adapter module (`stores/amazon.py`, `stores/walmart.py`) exposing `get_offer(item) -> Offer`.
+- Prefer structured data where present (embedded JSON state, `application/ld+json`), then fall back to CSS selectors. Selectors live in a config file so they can be fixed without code changes.
+- Captured per item: availability, list price, Subscribe & Save price (Amazon), coupon type and value, Walmart Cash amount, sold-by, displayed size text.
+- Amazon grocery-delivery items are read from the grocery storefront that matches the user's address; if a product page shows both a grocery-delivery offer and a regular shipped offer, the grocery offer is used.
+
+**Challenge handling**
+
+- Detect CAPTCHA, "press and hold", sign-in walls and "robot check" pages by URL and page text.
+- On detection: stop that store immediately, never attempt to solve it, mark remaining items `blocked`, and continue with the other store.
+- If a scheduled run is blocked, retry that store once 20 minutes later. If still blocked, the review screen shows a banner asking the user to open the browser profile, clear the challenge by hand, and re-run that store.
+
+**Coupons**
+
+When an approved Amazon item has an unclipped coupon, the app clicks "Clip coupon" during the cart step, with the same pacing. The user has approved this action.
+
+## Pricing math
+
+Every comparison uses effective cents per base unit: the price actually paid after coupons, Subscribe & Save and Walmart Cash, minus card cashback, divided by the listing's size. Amazon wins every tie.
+
+**Step 1: net price per store**
+
+- Amazon cart price = list price − clipped coupon.
+- Amazon S&S price = S&S price − clipped coupon (when the page shows the coupon applies to S&S).
+- Amazon net = the lower of the two; record which one won as `winner_channel` (`cart` or `sns`). If they are equal, the regular cart price wins.
+- Walmart net = price − Walmart Cash − any Walmart coupon.
+- Percentage coupons apply to the price they sit on; dollar coupons subtract directly. A net price can never go below zero.
+
+**Step 2: card cashback**
+
+```latex
+\text{effective}_{A} = 0.95 \cdot \text{net}_{A}
+```
+
+```latex
+\text{effective}_{W} = 0.97375 \cdot \text{net}_{W}
+```
+
+Cashback rates are config values (`amazon_cashback: 0.05`, `walmart_cashback: 0.02625`), applied to every item at that store.
+
+**Step 3: unit price**
+
+```latex
+\text{unit} = \frac{\text{effective}}{\text{size in base units}}
+```
+
+When both listings have the same size, this reduces to comparing effective prices. For same-size items the rule is equivalent to: Amazon wins when its net price is at most 2.5% above Walmart's (0.97375 ÷ 0.95 = 1.025).
+
+**Step 4: winner and edge**
+
+- Winner = Amazon if `unit_A <= unit_W`, otherwise Walmart.
+- Edge = how much cheaper the winner is, as a share of the loser's unit price.
+
+```latex
+\text{edge} = \frac{\text{unit}_{\text{loser}} - \text{unit}_{\text{winner}}}{\text{unit}_{\text{loser}}}
+```
+
+**Rules and edge cases**
+
+- Sales tax is ignored: both stores tax the same base at the same Houston rate, so it scales both sides equally.
+- Delivery fees and tips are ignored; they are paid separately.
+- If one store is unavailable, out of stock or blocked, the other wins by default, edge is shown as "only option", and the cross-store tier is Neutral.
+- If both are unavailable, the item is listed under "Not available today".
+- All money math uses Python `Decimal`; unit prices are kept to 4 decimal places of a cent and displayed as ¢/oz (or ¢/ct) to 2 decimals.
+- S&S winners appear in the review screen with a "Subscribe & Save" badge and are not added to the cart; they also do not count toward the $25 Amazon minimum.
+
+## Recommendation tiers
+
+Each item gets two badges shown side by side: a cross-store tier from today's edge, and a historical tier from this item's own price history. All thresholds are config values the user can change from the Settings page.
+
+**Cross-store tier (which store, and by how much)**
+
+| Tier | Edge after cashback | Default |
+| --- | --- | --- |
+| Strong Buy | edge ≥ `strong_buy_edge` | 10% |
+| Buy | `buy_edge` ≤ edge < `strong_buy_edge` | 4% |
+| Neutral | edge < `buy_edge` | below 4% |
+
+There is no dollar minimum: a 10% edge on a $2 item is a Strong Buy.
+
+**Historical tier (is this a good price for this item)**
+
+- Series used: the winning store's effective unit price for this item, one point per run in which it was available.
+- Hidden (badge shows "Building history, n/8") until the series has `hist_min_obs` points (default 8); n counts today's point plus past points in the window.
+- Percentile = (past points above today's price + half of past points equal to today's price) ÷ number of past points. Today's point is not part of the comparison set. Ties count half so a price that never changes lands at 50% (Typical), not Great or High.
+
+| Tier | Today's price vs. history | Default |
+| --- | --- | --- |
+| Great price | in the cheapest `hist_great_pct` of past prices | bottom 20% |
+| Typical | between the two cutoffs | 20–80% |
+| High price | in the most expensive `hist_high_pct` | top 20% |
+
+- An "All-time low" marker appears when today's unit price is the lowest ever recorded for that item at either store.
+- History uses a rolling window of `hist_window_days` (default 365) so stale prices age out.
+
+**Sorting**
+
+The review screen sorts by cross-store tier (Strong Buy first), then historical tier (Great price first), then edge descending. The user can re-sort by any column.
+
+## Review screen and approval flow
+
+Every evaluated item appears on one review screen; nothing reaches a cart until the user ticks it and clicks "Add approved to carts". The screen opens on the latest completed run.
+
+**Header**
+
+- Run time, trigger (scheduled or manual), duration, and any warnings (blocked store, parse failures, signed-out session).
+- Running totals of approved items per store, with progress toward the $25 Amazon and $35 Walmart minimums.
+
+**Item table (one row per item)**
+
+| Column | Content |
+| --- | --- |
+| Approve | Checkbox; pre-ticked for Strong Buy and Buy, unticked otherwise (configurable) |
+| Item | Name, links to both product pages |
+| Winner | Amazon, Walmart, or Amazon S\&S; user can override per row |
+| Amazon | Net price, size, ¢/oz, coupon and S&S notes |
+| Walmart | Net price, size, ¢/oz, Walmart Cash note |
+| Edge | Percent, after cashback |
+| Cross-store | Strong Buy, Buy or Neutral badge |
+| History | Great, Typical, High, All-time low or "Building history" badge, with a 90-day sparkline |
+| Qty | Defaults to the item's `default_qty`; editable |
+
+**Sections below the table**
+
+- Subscribe & Save picks: items where Amazon S&S is the winner, with links, for the user to subscribe by hand. These are never added to the cart.
+- Not available today: items out of stock or blocked at both stores.
+- Needs attention: unit mismatches, failed parses, price changes over 50% since the last run (likely a wrong listing).
+
+**Approval flow**
+
+1. User ticks items, adjusts quantities or overrides winners.
+2. User clicks "Add approved to carts".
+3. The app runs the free-shipping filler pass (next section) and, if filler is needed, shows the proposed moves and suggested extra items on a confirmation panel.
+4. User confirms the final plan.
+5. The app opens the browser, clips coupons, and adds items to each cart.
+6. A results panel lists what was added, what failed, final cart subtotals, and links to open each cart.
+
+## Cart building and free-shipping filler pass
+
+After approval, the filler pass tries to get the Amazon cart to at least $25 and the Walmart cart to at least $35, first by moving near-tie items between stores, then by suggesting extra items, and flags any cart it cannot fill. Both minimums and the near-tie tolerance (default 1% edge) are config values.
+
+**Subtotals**
+
+- Measured on pre-tax item prices after coupons and Walmart Cash, times quantity, before card cashback.
+- Items already sitting in each cart count toward the minimum: the app reads both carts' current contents and subtotals before planning.
+- Amazon S&S picks are excluded from the Amazon subtotal.
+
+**Algorithm**
+
+1. Compute each store's planned subtotal. If both clear their minimum, skip to adding items.
+2. If exactly one store is short, look for moves: approved items currently assigned to the other store whose edge is within `filler_tolerance` and which are available at the short store.
+3. Pick the move set that covers the shortfall with the lowest total extra cost (the sum of each moved item's edge in dollars), breaking ties by fewest moves. No move may push the giving store below its own minimum. With 30 or fewer candidates, search every subset of up to 4 moves.
+4. If still short (or both stores are short), suggest extras for each short store, in this order: raise the quantity of an approved item at that store; add an unapproved near-tie item; add an unapproved item whose winner is already that store. Rank by smallest overshoot of the minimum.
+5. Show moves and suggestions on the confirmation panel. Moves of approved items are pre-selected; extra items and quantity bumps are not, and are added only if the user ticks them.
+6. If a cart is still short after the user's choices, show a flag such as "Walmart cart is $6.40 short of $35" on the results panel and in the run log.
+
+**Adding to carts**
+
+- Amazon: open the product page (or the cart-add URL, if verified to work for grocery delivery), clip any coupon, add the quantity, confirm the cart count changed.
+- Walmart: same pattern using the product page's add-to-cart control or Walmart's cart-add URL.
+- After both stores, open each cart page and read back the subtotal to verify.
+- Re-running the add step is safe: items already in the cart at the requested quantity are skipped, not doubled.
+- The cart step never proceeds past the cart page.
+
+## Running: CLI, schedule and headed mode
+
+The price check runs daily at 6:00 AM through Windows Task Scheduler and can be started any time from the command line or the web app's "Run now" button. Both paths call the same job code.
+
+**CLI commands** (installed as `arbiter`)
+
+| Command | What it does |
+| --- | --- |
+| `arbiter login` | Opens the dedicated browser profile so the user can sign in and set the delivery address |
+| `arbiter run [--store amazon\|walmart] [--headless] [--items 3,7]` | Runs a price check; all stores and items by default |
+| `arbiter serve [--port 8765]` | Starts the local web app on `127.0.0.1` only |
+| `arbiter carts --run <id>` | Adds the approved plan for a run to the carts (also triggered from the web app) |
+| `arbiter items import <file.csv>` / `export` | Bulk item management |
+| `arbiter schedule install` / `remove` | Creates or removes the Windows scheduled tasks |
+
+**Scheduled tasks**
+
+- "Arbiter price check": daily at 6:00 AM, runs `arbiter run`. Set to "Run only when user is logged on" because a headed browser needs the interactive desktop; a locked screen is fine.
+- "Arbiter web app": runs `arbiter serve` at user logon, so the review screen is always at `http://127.0.0.1:8765`.
+- When a scheduled run finishes, a Windows toast notification shows the counts (for example "3 Strong Buys, 5 Buys, Walmart blocked"), and clicking it opens the review screen.
+
+**Concurrency and limits**
+
+- A lock file prevents two runs at once; a manual run during a scheduled run is rejected with a message.
+- A run that exceeds 60 minutes is stopped and marked `timed_out`.
+- The cart step and the price check never run at the same time, since they share one browser profile.
+
+**Headed vs. headless**
+
+Headed is the default and the only tested mode for now. `--headless` (or `headless: true` in config) is supported but documented as experimental, since it is more likely to trigger bot checks.
+
+## Web app pages
+
+The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only.
+
+| Page | Purpose |
+| --- | --- |
+| Review (home) | Latest run's item table, S&S picks, unavailable items, warnings, "Run now" and "Add approved to carts" (described above) |
+| Cart results | Per-item add results, coupon clips, final subtotals vs. minimums, links to open each cart |
+| Items | Catalog list with search and active filter; Add, Edit, Deactivate, Delete; CSV import and export |
+| Item detail | Price-history chart (effective ¢/oz at each store over time), current tiers, all observations, product links |
+| Runs | List of past runs with status, duration, counts per tier, and the log for each |
+| Settings | Every config value from the next section, editable, with a "Reset to default" per field |
+
+Live progress: while a run is in progress, the Review page shows a progress bar (store, item n of N) fed by polling a `/runs/current` endpoint every 3 seconds.
+
+## Configuration
+
+All tunable values live in `config.yaml` at the project root, validated with Pydantic on load; the Settings page reads and writes the same file. Store selectors live separately in `selectors.yaml` so a site change can be fixed without touching code.
+
+```yaml
+cashback:
+  amazon: 0.05
+  walmart: 0.02625
+
+minimums:
+  amazon: 25.00
+  walmart: 35.00
+
+tiers:
+  strong_buy_edge: 0.10
+  buy_edge: 0.04
+  preselect: [strong_buy, buy]
+
+history:
+  min_obs: 8
+  great_pct: 0.20
+  high_pct: 0.20
+  window_days: 365
+
+filler:
+  tolerance: 0.01        # edge at or below this counts as a near-tie
+  max_moves: 4
+
+browser:
+  channel: msedge
+  profile_dir: data/browser-profile
+  headless: false
+  page_delay_sec: [6, 15]
+  burst_pause_sec: [30, 90]
+  burst_every_pages: [8, 12]
+  max_pages_per_store: 60
+
+schedule:
+  daily_at: "06:00"
+  blocked_retry_min: 20
+
+web:
+  host: 127.0.0.1
+  port: 8765
+
+sanity:
+  max_price_jump: 0.50   # flag changes over 50% since last run
+```
+
+## Errors, logging and testing
+
+One bad page never stops a run: each item is read in isolation, failures are recorded on that item, and the run carries on.
+
+**Error handling**
+
+- Per-item failure (timeout, missing price, unparseable size): retry once after the normal delay, then record `parse_warnings` and move on.
+- Signed-out session: detected by the account header; stop that store and show "Sign in again" with a button that runs `arbiter login`.
+- Bot challenge: as in the price-collection section; never solved automatically.
+- Selector drift: if more than 30% of a store's items fail to parse in one run, flag "Store layout may have changed" and save the page HTML for debugging.
+
+**Logging**
+
+- Structured JSON logs per run in `data/logs/run-<id>.jsonl`, plus a readable summary in the Runs page.
+- On any per-item failure, save a screenshot and the page HTML to `data/debug/<run-id>/`; keep debug files for 14 days.
+- Logs never contain cookies, passwords or full account pages.
+
+**Testing**
+
+- Unit tests (pytest) for all pricing math: cashback, coupons of both kinds, S&S selection, unit conversion, tie-to-Amazon, edge and tier boundaries.
+- Unit tests for the filler algorithm with fixed fixtures: one store short, both short, no possible moves, move would break the giving store.
+- Parser tests against saved HTML fixtures of real Amazon and Walmart product pages (captured during setup), so selector changes are caught offline.
+- A `--dry-run` flag on the cart step that plans and logs every action without clicking.
+- No automated tests hit the live sites.
+
+## Build phases and acceptance criteria
+
+Build in six phases, each ending in something the user can run and check; do not start a phase until the previous one passes its check.
+
+1. **Skeleton and pricing core.** Project layout, config loading, SQLite schema and migrations, item CRUD via CLI, CSV import/export, and the full pricing and tier math with unit tests. Done when: all pricing and tier tests pass and a 5-item CSV imports cleanly.
+2. **Browser and price reading.** `arbiter login`, persistent Edge profile, both store adapters, pacing, challenge detection, observations saved per run. Done when: a manual run over 5 real items records correct prices, sizes, coupons and S&S at both stores, matching what the user sees in the browser.
+3. **Web app: review, items, runs.** FastAPI pages for Review, Items (with the Add form that pre-fills from product pages), Item detail and Runs; "Run now" with live progress. Done when: the user can add an item by pasting two URLs and see a full run on the review screen.
+4. **Cart step and filler pass.** Approval flow, filler algorithm and confirmation panel, coupon clipping, add-to-cart for both stores, cart read-back, dry-run mode. Done when: a dry run produces the expected plan, then a live run puts exactly the approved items in both carts with no duplicates on a second run.
+5. **Schedule and notifications.** `arbiter schedule install`, 6:00 AM task, web app at logon, blocked-store retry, toast on completion. Done when: three consecutive scheduled mornings produce a ready review screen by 7:30 AM.
+6. **History and polish.** Historical tiers, sparklines and charts, All-time low marker, Settings page, debug-file cleanup. Done when: an item with 8 or more observations shows a historical tier that matches a hand calculation.
+
+**Suggested project layout**
+
+```
+arbiter/
+  cli.py            # Typer commands
+  config.py         # Pydantic settings from config.yaml
+  items.py          # item catalog CRUD, CSV import/export, ID extraction from URLs
+  db/               # SQLAlchemy models, Alembic migrations
+  pricing/          # net, cashback, unit, edge, tiers, history
+  filler.py         # free-shipping filler planner
+  browser/          # profile, pacing, challenge detection
+  stores/           # amazon.py, walmart.py adapters
+  carts.py          # cart step (clip, add, verify)
+  web/              # FastAPI app, Jinja2 templates, static
+  scheduler.py      # Windows Task Scheduler install/remove
+tests/
+  fixtures/         # saved product-page HTML
+config.yaml
+selectors.yaml
+pyproject.toml      # package metadata, `arbiter` entry point
+requirements.txt    # pinned dependencies for `pip install -r`
+alembic.ini         # for generating new migrations
+data/               # arbiter.db, browser-profile, logs, debug (git-ignored)
+```
+
+Target Python 3.12. Set up with `python -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements.txt`. uv is not used.
+
+## Risks and things to verify during implementation
+
+The biggest risk is that either store blocks or changes its pages; the design limits the damage (one store failing never blocks the other) but cannot remove it. These items must be checked against the live sites in phase 2 or 4.
+
+| Item to verify | Why it matters | Fallback |
+| --- | --- | --- |
+| Amazon grocery-delivery product pages show the local price, S&S and coupon for the signed-in address | The whole comparison depends on reading the price the user actually pays | Read prices from the grocery storefront search result instead of the product page |
+| Amazon cart-add URL works for grocery-delivery items | Simpler and sturdier than clicking buttons | Click the add-to-cart control on the product page |
+| Walmart cart-add URL works for delivery orders | Same as above | Click the add-to-cart control |
+| Whether the $25 and $35 minimums count coupons and Walmart Cash | The filler pass could under- or over-fill | Read the store's own "add $X for free delivery" message from the cart page and use it as the source of truth |
+| Walmart Cash shows on the product page before purchase | Needed for the net Walmart price | Ignore Walmart Cash and note it as a known gap |
+| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Slow pacing further; split the run into two sessions |
+| How long signed-in sessions last | Determines how often `arbiter login` is needed | Toast reminder when a session expires |
+
+**Terms of service**
+
+Both stores restrict automated access in their terms. This app reads only the user's own account at a slow, personal-use pace and never checks out, but the user accepts the risk that a store could restrict the account.
