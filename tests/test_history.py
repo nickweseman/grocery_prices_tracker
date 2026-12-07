@@ -62,6 +62,13 @@ def test_window_drops_old_points(settings):
 
 def test_all_time_low():
     assert is_all_time_low(D("9.99"), [D(10), D(11)])
-    assert is_all_time_low(D(10), [D(10), D(11)])
+    assert is_all_time_low(D("9.9999"), [D(10), D(11)])        # smallest step below the low
+    assert not is_all_time_low(D(10), [D(10), D(11)])          # tie with the old low: not a new low
     assert not is_all_time_low(D("10.01"), [D(10), D(11)])
-    assert not is_all_time_low(D(1), [])
+    assert not is_all_time_low(D(1), [])                       # first observation
+
+
+def test_unchanged_price_is_never_all_time_low():
+    # e.g. Amazon bread at $3.96 in run 2 and run 4 -> 17.1000 ¢/oz both times
+    assert not is_all_time_low(D("17.1000"), [D("17.1000")])
+    assert not is_all_time_low(D("17.1000"), [D("17.1000")] * 30)

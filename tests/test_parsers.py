@@ -175,3 +175,11 @@ def test_walmart_real_list_page(load):
     assert sizes["10450338"] == Size(D(32), "fl_oz")
     assert sizes["19757982"] == Size(D(8), "count")
     assert sizes["941993352"] == Size(D(22), "oz")
+
+
+def test_walmart_real_block_page_detected_from_text(load):
+    """Real 'Robot or human? / PRESS & HOLD' page saved from a blocked run (2026-12-07).
+    Loaded offline the URL is about:blank, so detection must work from page text alone."""
+    page = load(FIXTURES / "walmart" / "blocked.html")
+    with pytest.raises(Blocked):
+        check_page(page, SEL["walmart"])

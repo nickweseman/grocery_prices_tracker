@@ -189,7 +189,7 @@ There is no dollar minimum: a 10% edge on a $2 item is a Strong Buy.
 | Typical | between the two cutoffs | 20–80% |
 | High price | in the most expensive `hist_high_pct` | top 20% |
 
-- An "All-time low" marker appears when today's unit price is the lowest ever recorded for that item at either store.
+- An "All-time low" marker appears when today's unit price is strictly lower than every unit price ever recorded for that item at either store. Matching the previous low does not count, so a price that never changes never shows the marker, and the first observation never does.
 - History uses a rolling window of `hist_window_days` (default 365) so stale prices age out.
 
 **Sorting**

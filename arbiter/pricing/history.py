@@ -71,9 +71,10 @@ def historical_tier(today: Decimal, past_points: Iterable[PricePoint], now: date
 
 
 def is_all_time_low(today: Decimal, all_past_units: Iterable[Decimal]) -> bool:
-    """Today's unit price is at or below every price ever recorded for the item at either store.
+    """Today's unit price is strictly below every price ever recorded for the item at either store.
 
-    Needs at least one past point; the first observation is not an all-time low.
+    A tie with the previous low is not a new low, so a price that never changes never shows
+    the marker. Needs at least one past point; the first observation is not an all-time low.
     """
     past = list(all_past_units)
-    return bool(past) and today <= min(past)
+    return bool(past) and today < min(past)
