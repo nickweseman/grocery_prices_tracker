@@ -136,12 +136,12 @@ def test_add_item_flow(client, launcher, s):
         "B00EXAMPL1", "111",
         StoreFetch(ok=True, title="Amazon Milk 1 Gallon", available=True, list_price="4.00",
                    raw_size_text="128 Fl Oz", size="128", unit="fl_oz"),
-        StoreFetch(ok=True, title="Great Value Milk, 1 gal", available=True, list_price="4.50",
-                   raw_size_text="Great Value Milk, 1 gal", size="128", unit="fl_oz"),
     ).to_dict())
     r = client.get("/items/fetch/job1")
     assert r.status_code == 200
-    assert 'value="Great Value Milk, 1 gal"' in r.text and 'value="128"' in r.text
+    assert 'value="Amazon Milk 1 Gallon"' in r.text and 'name="amazon_size" value="128"' in r.text
+    assert 'name="walmart_size" value=""' in r.text and "Walmart was not read" in r.text
+    assert 'name="walmart_item_id" value="111"' in r.text
     assert '<option value="fl_oz" selected>' in r.text
 
     form = {"name": "Milk", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111", "amazon_size": "128",
@@ -158,15 +158,11 @@ def test_add_item_flow(client, launcher, s):
     assert "already item 1" in r.text and len(launcher.fetches) == 1
 
 
-def test_add_item_unit_conflict_and_errors(client, launcher):
+def test_add_item_fetch_errors(client, launcher):
     launcher.fetch_result = FetchStatus("done", result=FetchResult(
-        "B00EXAMPL1", "111",
-        StoreFetch(ok=True, title="A", available=True, list_price="4.00", size="16", unit="oz"),
-        StoreFetch(error="not on your Walmart list: add it to the list on walmart.com, then fetch again"),
-    ).to_dict())
+        "B00EXAMPL1", "111", StoreFetch(error="blocked by a bot check (not solved automatically)")).to_dict())
     r = client.get("/items/fetch/job1")
-    assert "not on your Walmart list" in r.text
-    assert '<option value="oz" selected>' in r.text  # only one side known
+    assert "blocked by a bot check" in r.text and 'name="sizes_ok"' in r.text
     launcher.fetch_result = FetchStatus("failed", error="Another run is already using the browser profile")
     assert "Another run" in client.get("/items/fetch/job1").text
     r = client.post("/items/fetch", data={"amazon": "not an asin", "walmart": "111"})

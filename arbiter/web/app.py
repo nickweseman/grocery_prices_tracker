@@ -236,10 +236,9 @@ def create_app(
             return page(request, "_fetch_error.html", error=st.error)
         f = FetchResult.from_dict(st.result)
         values = {
-            "name": f.name, "amazon_asin": f.amazon_asin, "walmart_item_id": f.walmart_item_id,
-            "amazon_size": f.amazon.size if f.amazon.unit == f.size_unit else "",
-            "walmart_size": f.walmart.size if f.walmart.unit == f.size_unit else "",
-            "size_unit": f.size_unit or "", "default_qty": 1,
+            "name": f.amazon.title or "", "amazon_asin": f.amazon_asin, "walmart_item_id": f.walmart_item_id,
+            "amazon_size": f.amazon.size or "", "walmart_size": "",  # Walmart size: typed by the user
+            "size_unit": f.amazon.unit or "", "default_qty": 1,
         }
         return page(request, "_item_confirm.html", values=values, fetched=f, errors=[])
 

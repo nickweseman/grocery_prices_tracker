@@ -1,8 +1,7 @@
-"""Pre-fill for the Items page Add form: read a new item once at each store.
+"""Pre-fill for the Items page Add form: read a new item's Amazon product page once.
 
-Amazon: the product page. Walmart: the user's Walmart List page (the same single page the
-daily run reads), so the item must be added to that list on walmart.com first. Walmart
-product pages are not opened: Walmart's bot check blocks them.
+Walmart is not read: its bot check blocks the automated browser, so the user types the
+Walmart size. The next run checks it against the Walmart List.
 """
 from __future__ import annotations
 
@@ -36,28 +35,13 @@ class FetchResult:
     amazon_asin: str
     walmart_item_id: str
     amazon: StoreFetch
-    walmart: StoreFetch
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, d: dict) -> "FetchResult":
-        return cls(d["amazon_asin"], d["walmart_item_id"], StoreFetch(**d["amazon"]), StoreFetch(**d["walmart"]))
-
-    # ---- what the Add form pre-fills -------------------------------------------------
-    @property
-    def name(self) -> str:
-        return self.walmart.title or self.amazon.title or ""
-
-    @property
-    def size_unit(self) -> str | None:
-        units = {u for u in (self.amazon.unit, self.walmart.unit) if u}
-        return units.pop() if len(units) == 1 else None
-
-    @property
-    def unit_conflict(self) -> bool:
-        return bool(self.amazon.unit and self.walmart.unit and self.amazon.unit != self.walmart.unit)
+        return cls(d["amazon_asin"], d["walmart_item_id"], StoreFetch(**d["amazon"]))
 
 
 def from_offer(offer: Offer) -> StoreFetch:
@@ -93,35 +77,21 @@ def _error(e: Exception) -> StoreFetch:
 
 def fetch_with_page(page, settings: Settings, selectors: dict, asin: str, walmart_id: str,
                     rng: random.Random | None = None) -> FetchResult:
+    """Read the Amazon page only. The Walmart ID is passed through to pre-fill the form."""
     from arbiter.stores.amazon import AmazonAdapter
-    from arbiter.stores.walmart_list import WalmartListAdapter
 
-    rng = rng or random.Random()
-    # Walmart first, as in a run: its bot check is the strictest.
-    if not settings.walmart.list_url:
-        walmart = StoreFetch(error="no Walmart list set (walmart.list_url in config.yaml)")
-    else:
-        try:
-            read = WalmartListAdapter(page, selectors["walmart"], settings.walmart.list_url, rng).read_list()
-            offer = read.offers.get(walmart_id)
-            walmart = from_offer(offer) if offer else StoreFetch(
-                error="not on your Walmart list: add it to the list on walmart.com, then fetch again")
-        except Exception as e:
-            walmart = _error(e)
-        page.wait_for_timeout(rng.uniform(*settings.browser.page_delay_sec) * 1000)
     try:
         offer = AmazonAdapter(page, selectors["amazon"], rng).get_offer(SimpleNamespace(amazon_asin=asin))
         amazon = from_offer(offer)
     except Exception as e:
         amazon = _error(e)
-    return FetchResult(asin, walmart_id, amazon, walmart)
+    return FetchResult(asin, walmart_id, amazon)
 
 
 def fetch_item(settings: Settings, selectors: dict, asin: str, walmart_id: str) -> FetchResult:
-    """Open the browser profile and read both stores once. Caller holds the RunLock."""
+    """Open the browser profile and read the Amazon page once. Caller holds the RunLock."""
     from arbiter.browser.profile import open_profile
 
     with open_profile(settings.browser) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         return fetch_with_page(page, settings, selectors, asin, walmart_id)
-

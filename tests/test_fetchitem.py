@@ -19,11 +19,9 @@ def test_from_offer_falls_back_to_title_then_warns():
     assert f.size is None and any("enter it by hand" in w for w in f.warnings)
 
 
-def test_result_roundtrip_and_prefill():
-    r = FetchResult("B00EXAMPL1", "111", StoreFetch(ok=True, title="Amazon title", size="16", unit="oz"),
-                    StoreFetch(ok=True, title="Walmart name", size="1", unit="count"))
-    r2 = FetchResult.from_dict(r.to_dict())
-    assert r2 == r and r2.name == "Walmart name" and r2.unit_conflict and r2.size_unit is None
+def test_result_roundtrip():
+    r = FetchResult("B00EXAMPL1", "111", StoreFetch(ok=True, title="Amazon title", size="16", unit="oz"))
+    assert FetchResult.from_dict(r.to_dict()) == r
 
 
 class FakePage:
@@ -31,24 +29,20 @@ class FakePage:
         pass
 
 
-def test_fetch_reports_each_store_separately(monkeypatch):
+def test_fetch_reads_amazon_only(monkeypatch):
     from arbiter.stores import amazon, walmart_list
 
-    class ListRead:
-        offers = {"111": Offer("walmart", True, list_price=D("3.76"), raw_size_text="Blackberries, 16 oz",
-                               title="Blackberries, 16 oz")}
-
-    monkeypatch.setattr(walmart_list.WalmartListAdapter, "read_list", lambda self: ListRead())
+    def no_walmart(self):
+        raise AssertionError("the Add form must not load Walmart")
+    monkeypatch.setattr(walmart_list.WalmartListAdapter, "read_list", no_walmart)
+    monkeypatch.setattr(amazon.AmazonAdapter, "get_offer", lambda self, item: Offer(
+        "amazon", True, list_price=D("2.17"), raw_size_text="Eggs, 12 Ct", title="Eggs, 12 Ct"))
+    settings = Settings(walmart=Walmart(list_url="https://www.walmart.com/lists/WL/x"))
+    r = fetch_with_page(FakePage(), settings, {"amazon": {}, "walmart": {}}, "B00EXAMPL1", "111")
+    assert (r.walmart_item_id, r.amazon.size, r.amazon.unit, r.amazon.list_price) == ("111", "12", "count", "2.17")
 
     def blocked(self, item):
         raise Blocked("captcha")
     monkeypatch.setattr(amazon.AmazonAdapter, "get_offer", blocked)
-    settings = Settings(walmart=Walmart(list_url="https://www.walmart.com/lists/WL/x"))
-    sel = {"amazon": {}, "walmart": {}}
-    r = fetch_with_page(FakePage(), settings, sel, "B00EXAMPL1", "111")
-    assert r.walmart.size == "16" and r.walmart.list_price == "3.76"
+    r = fetch_with_page(FakePage(), settings, {"amazon": {}, "walmart": {}}, "B00EXAMPL1", "111")
     assert "bot check" in r.amazon.error
-    r = fetch_with_page(FakePage(), settings, sel, "B00EXAMPL1", "999")
-    assert "not on your Walmart list" in r.walmart.error
-    r = fetch_with_page(FakePage(), Settings(), sel, "B00EXAMPL1", "111")
-    assert "walmart.list_url" in r.walmart.error

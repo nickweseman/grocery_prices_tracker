@@ -25,13 +25,9 @@
   {% endif %}
   {% if fetched %}
     <div class="fetched">
-      {{ fetched_store('Walmart (from your list)', fetched.walmart) }}
       {{ fetched_store('Amazon', fetched.amazon) }}
     </div>
-    {% if fetched.unit_conflict %}
-      <div class="note warn">The two pages give sizes in different units ({{ UNIT_LABEL[fetched.amazon.unit] }} at Amazon,
-        {{ UNIT_LABEL[fetched.walmart.unit] }} at Walmart). Choose one unit and enter both sizes in it, or check the listings are the same product.</div>
-    {% endif %}
+    <p class="note">Walmart was not read. Type the Walmart size in the same unit; the next run checks it against your Walmart List.</p>
   {% endif %}
 
   {% include "_item_fields.html" %}
