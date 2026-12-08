@@ -32,8 +32,8 @@
   <form id="walmart-upload" hx-post="/runs/upload-walmart" hx-encoding="multipart/form-data" hx-target="#upload-msg"
         hx-swap="innerHTML" hx-include="[name='store']" hx-trigger="change from:#walmart-file">
     <input type="file" id="walmart-file" name="file" accept=".tsv,.txt,.csv,text/tab-separated-values" hidden>
-    <button type="button" class="secondary" onclick="this.form.reset(); document.getElementById('walmart-file').click()"
-            title="Use the Walmart List file your bookmarklet saved, instead of reading Walmart in the browser">Upload Walmart List</button>
+    <button type="button" onclick="this.form.reset(); document.getElementById('walmart-file').click()"
+            title="Use the Walmart List file your bookmarklet saved, instead of reading Walmart in the browser">Upload Walmart List and Run</button>
   </form>
 </div>
 <div id="upload-msg"></div>

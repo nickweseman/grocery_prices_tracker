@@ -220,7 +220,7 @@ def test_upload_walmart_list_starts_a_run(client, launcher, s, tmp_path):
                        amazon_size=D(12), walmart_size=D(12), size_unit="oz"))
     add_item(s, ItemIn(name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
                        amazon_size=D(1), walmart_size=D(1), size_unit="oz"))
-    assert "Upload Walmart List" in client.get("/").text
+    assert "Upload Walmart List and Run" in client.get("/").text
     data = (FIXTURES / "Walmart-List-2026-12-07.tsv").read_bytes()
     r = client.post("/runs/upload-walmart", data={"store": ""},
                     files={"file": ("Walmart-List-2026-12-07.tsv", data, "text/tab-separated-values")})
