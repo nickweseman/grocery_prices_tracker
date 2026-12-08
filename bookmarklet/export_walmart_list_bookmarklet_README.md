@@ -7,7 +7,7 @@ The export contains:
 
 - Walmart product ID
 - Product name
-- Price
+- Price of one item (Walmart's line price divided by the list's Need quantity)
 - Stock status
 - Walmart Cash offer (including a visible “Must buy N” requirement)
 
@@ -16,6 +16,7 @@ The export contains:
 - `export_walmart_list_bookmarklet.js` — readable, non-minified source code.
 - `export_walmart_list_bookmarklet-min.js` — the one-line `javascript:` bookmarklet to paste as the bookmark's URL.
 - `export_walmart_list_bookmarklet_README.md` — installation and usage instructions.
+- `build_min.py` — rebuilds the `-min.js` bookmarklet from the readable source.
 
 ## Install the bookmarklet
 
@@ -85,7 +86,10 @@ than guessing.
 
 ## Development
 
-Edit `export_walmart_list_bookmarklet.js`, then update
-`export_walmart_list_bookmarklet-min.js` and the bookmark's URL to match the
-source. The `.js` file is intentionally formatted for readability and review;
+Edit `export_walmart_list_bookmarklet.js`, then rebuild
+`export_walmart_list_bookmarklet-min.js` from it:
+
+    python bookmarklet/build_min.py
+
+and paste the new contents into the bookmark's URL. The `.js` file is intentionally formatted for readability and review;
 it is not itself the bookmarklet URL.

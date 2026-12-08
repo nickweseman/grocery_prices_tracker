@@ -45,9 +45,17 @@
         /^Item price is/i.test(line)
       );
 
-      const price =
-        itemPriceLine?.match(/\$\s?[\d,]+(?:\.\d{2})?/)?.[0] ||
-        "PRICE NOT FOUND";
+      // "Item price is" is the total for the list's Need quantity, so divide by it to get
+      // the price of one. The quantity comes from the Need button: "need 2 of <product>".
+      const needLabel = [...card.querySelectorAll("[aria-label]")]
+        .map((el) => el.getAttribute("aria-label"))
+        .find((label) => /^need \d+ of /i.test(label));
+      const needQuantity = Number(needLabel?.match(/^need (\d+) of /i)?.[1]) || 1;
+
+      const linePrice = itemPriceLine?.match(/\$\s?([\d,]+(?:\.\d{2})?)/)?.[1];
+      const price = linePrice
+        ? `$${(Number(linePrice.replace(/,/g, "")) / needQuantity).toFixed(2)}`
+        : "PRICE NOT FOUND";
 
       const normalizedCardText = cardText.toLowerCase();
       let stockStatus = "STATUS NOT FOUND";
