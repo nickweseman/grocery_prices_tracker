@@ -1,0 +1,12 @@
+{# Today's run read Amazon and waits for the user's Walmart List export (Phase 5). Polls until it arrives. #}
+<div id="walmart-wait" class="note warn" hx-get="/runs/{{ wait.run_id }}/walmart-wait" hx-trigger="every 3s" hx-swap="outerHTML">
+  <b>Waiting for your Walmart export.</b> Amazon prices are in. Open your Walmart List in your own browser
+  and click the export bookmarklet.
+  {% if wait.watching %}
+    The app picks the file up from <code>{{ wait.folder }}</code> and this page updates by itself.
+  {% else %}
+    The export pickup is not running here (it runs with <code>arbiter serve</code>); add the file with
+    <code>arbiter attach-walmart &lt;file&gt;</code>.
+  {% endif %}
+  {% if wait.problem %}<div class="small" style="margin-top:.3rem"><b>Problem:</b> {{ wait.problem }}</div>{% endif %}
+</div>

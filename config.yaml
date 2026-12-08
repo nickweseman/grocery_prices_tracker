@@ -49,3 +49,6 @@ walmart:
   # One Walmart List holding every tracked item; prices are read from this single page.
   # Add each new item to this list on walmart.com as well as to the app's catalog.
   list_url: "https://www.walmart.com/lists/WL/62c69796-bd5a-4d12-84ea-01740ed8c24f"
+  # Folder the bookmarklet's export (Walmart-List-*.tsv) is saved to; the web app watches it and
+  # adds a new export to that morning's run. null = the Windows Downloads folder.
+  export_dir: null

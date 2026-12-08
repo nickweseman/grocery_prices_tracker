@@ -60,6 +60,8 @@
     </div>
   </div>
 
+  {% if wait and wait.waiting %}{% include "_walmart_wait.html" %}{% endif %}
+  {% if wait %}{% for cls, text in wait.notes %}<div class="note {{ cls }}">{{ text }}</div>{% endfor %}{% endif %}
   {% for store in rv.blocked %}
     <div class="note bad">
       <b>{{ store|title }} was blocked by a bot check</b> (the app never solves these). Open the browser profile,

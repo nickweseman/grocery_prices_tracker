@@ -464,3 +464,41 @@ def test_cart_results_lists_coupons_to_clip(client, s, settings):
     page = flat(client.get(f"/runs/{run.id}/carts").text)
     assert "First clip these coupons" in page and "Add to Cart" in page
     assert f'href="https://www.amazon.com/dp/{opt(m, "amazon").listing_id}"' in page
+
+
+# ---- Phase 5: waiting for the Walmart export --------------------------------------------
+
+def test_review_waits_for_walmart_export_then_reloads(client, s, tmp_path):
+    from arbiter.config import Settings
+    from arbiter.db.models import Run, utcnow
+    from arbiter.runlog import RunLog
+
+    m = milk(s)
+    run = Run(trigger="schedule", status="completed", started_at=utcnow(), finished_at=utcnow())
+    s.add(run)
+    s.commit()
+    obs(s, run, m, "amazon", "4.00")
+    evaluate_runs(s, Settings())
+    page = flat(client.get("/").text)
+    assert "Waiting for your Walmart export." in page and f'hx-get="/runs/{run.id}/walmart-wait"' in page
+    assert "arbiter attach-walmart" in page  # no watcher in tests
+    r = client.get(f"/runs/{run.id}/walmart-wait")
+    assert r.status_code == 200 and "Waiting for your Walmart export" in r.text and "HX-Refresh" not in r.headers
+    obs(s, run, m, "walmart", "3.00")
+    log = RunLog(tmp_path / "data" / "logs" / f"run-{run.id}.jsonl")
+    log.event("walmart_attached", file="Walmart-List-a.tsv")
+    log.event("walmart_export_ignored", file="Walmart-List-b.tsv")
+    r = client.get(f"/runs/{run.id}/walmart-wait")
+    assert r.headers.get("HX-Refresh") == "true"
+    page = flat(client.get("/").text)
+    assert "Waiting for your Walmart export" not in page
+    assert "Walmart prices from your export Walmart-List-a.tsv, added" in page
+    assert "A later Walmart export (Walmart-List-b.tsv) was not used" in page
+    assert client.get("/runs/999/walmart-wait").status_code == 404
+
+
+def test_old_amazon_only_run_shows_no_banner(client, s):
+    m = milk(s)
+    run = make_run(s)  # a fixed day in the past
+    obs(s, run, m, "amazon", "4.00")
+    assert "Waiting for your Walmart export" not in client.get("/").text

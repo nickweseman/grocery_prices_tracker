@@ -161,7 +161,7 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 
 - Detect CAPTCHA, "press and hold", sign-in walls and "robot check" pages by URL and page text.
 - On detection: stop that store immediately, never attempt to solve it, mark remaining items `blocked`, and continue with the other store.
-- If a scheduled run is blocked, retry that store once 20 minutes later (since Phase 5 the scheduled run reads Amazon only, so this is Amazon; Walmart comes from the export). If still blocked, the review screen shows a banner asking the user to open the browser profile (`arbiter login`), clear the challenge by hand, and re-run that store. A Walmart re-run is a single page. On 2026-12-07 one-page Walmart re-runs got through several times without the user ever seeing a press-and-hold (the user only signed in or browsed normally in between), and were blocked other times; what decides it is not known. The app must not rely on a manual visit to get automated runs past the check.
+- If a scheduled run is blocked, retry that store once 20 minutes later (since Phase 5 the scheduled run reads Amazon only, so this is Amazon; Walmart comes from the export). The retry reads only the listings the check stopped, into the same run (the run shows as running again while it reads), then the run's status is worked out again and it is re-evaluated. The "Amazon prices ready" toast comes after the retry. If still blocked, the review screen shows a banner asking the user to open the browser profile (`arbiter login`), clear the challenge by hand, and re-run that store. A Walmart re-run is a single page. On 2026-12-07 one-page Walmart re-runs got through several times without the user ever seeing a press-and-hold (the user only signed in or browsed normally in between), and were blocked other times; what decides it is not known. The app must not rely on a manual visit to get automated runs past the check.
 
 **Coupons**
 
@@ -359,13 +359,14 @@ The price check runs daily at 6:00 AM through Windows Task Scheduler and can be 
 | `arbiter carts --run <id>` | Prints a run's saved cart plan and cart-add URLs to open in the user's own browser (`--browser`: test-only automated add) |
 | `arbiter items import <file.csv>` / `export` | Bulk item management (one CSV row per listing) |
 | `arbiter items option-add <item> --store --listing --size [--qty] [--role]` / `option-edit <option>` / `option-remove <option>` | Manage an item's store listings |
-| `arbiter schedule install` / `remove` | Creates or removes the Windows scheduled tasks |
+| `arbiter schedule install [--dry-run]` / `remove` | Creates or removes the Windows scheduled tasks (`--dry-run` prints the `schtasks` commands and writes the task files only) |
 | `arbiter attach-walmart <tsv> [--run <id>]` | Adds an exported Walmart List to a run waiting for Walmart (what the export pickup does; default: today's latest waiting run) |
 
 **Scheduled tasks**
 
 - "Arbiter price check": daily at 6:00 AM, runs `arbiter run --store amazon --trigger schedule` (Amazon only since Phase 5; Walmart comes from the user's export). Set to "Run only when user is logged on" because a headed browser needs the interactive desktop; a locked screen is fine.
 - "Arbiter web app": runs `arbiter serve` at user logon, so the review screen is always at `http://127.0.0.1:8765`.
+- How they are registered (`arbiter/scheduler.py`): `schtasks /Create /TN <name> /XML <file> /F` with task files written to `data/schedule/`, because only the XML can say: also run on battery, no time limit for the web app (schtasks' default stops a task after 72 hours; the price check gets 3 hours for the 60-minute cap plus the blocked retry), and a 6:00 AM run missed while the computer was asleep or off starts as soon as it can. Both tasks start `.venv\Scripts\pythonw.exe -m arbiter.cli …` in the project folder, so no console window opens; their output goes to `data/logs/task-<command>.out`.
 - When the scheduled Amazon read finishes, a Windows toast says so and asks for the Walmart export (for example "Amazon prices ready (Amazon blocked: 0). Export your Walmart list to finish today's review"). Until the export arrives the review page shows a banner with the same request. When the export has been added, a second toast shows the counts (for example "Review ready: 3 Strong Buys, 5 Buys"). Clicking either toast opens the review screen.
 - A toast also reminds the user to run `arbiter login` when a run finds a store signed out.
 

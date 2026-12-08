@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterator
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from arbiter import carts as cartstep
+from arbiter.attach import ATTACHED, FAILED, IGNORED, export_events, is_waiting
 from arbiter import items as catalog
 from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
 from arbiter.db import make_engine, upgrade
@@ -33,6 +35,7 @@ from arbiter.review import (
 from arbiter.savings import run_savings, run_totals, savings_history
 from arbiter.stores.base import ParseError
 from arbiter.stores.walmart_file import parse_walmart_list_file
+from arbiter.exports import ExportWatcher, export_folder
 from arbiter.web.jobs import Launcher
 
 HERE = Path(__file__).resolve().parent
@@ -78,6 +81,7 @@ def create_app(
     launcher: Launcher | None = None,
     selectors: dict | None = None,
     allowed_hosts: list[str] | None = None,
+    watch_exports: bool = False,
 ) -> FastAPI:
     from arbiter.stores.base import load_selectors
 
@@ -87,7 +91,18 @@ def create_app(
     launcher = launcher or Launcher(db_path, config_path, data_dir)
     sel = selectors or load_selectors()
 
-    app = FastAPI(title="Grocery Price Arbiter", docs_url=None, redoc_url=None, openapi_url=None)
+    # Walmart export pickup (Phase 5): `arbiter serve` watches the downloads folder.
+    watcher = ExportWatcher(SessionLocal, config_path, data_dir) if watch_exports else None
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if watcher is not None:
+            watcher.start()
+        yield
+        if watcher is not None:
+            watcher.stop()
+
+    app = FastAPI(title="Grocery Price Arbiter", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     # Only answer to this computer's own names (stops DNS-rebinding pages from reaching the app).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or list(LOOPBACK))
 
@@ -134,7 +149,40 @@ def create_app(
             raise HTTPException(404, f"No run {run}")
         rv = build_review(s, r, settings, sel) if r is not None else None
         return page(request, "review.html", review=rv, settings=settings,
-                    saved_to_date=savings_history(s, settings).total)
+                    saved_to_date=savings_history(s, settings).total,
+                    wait=walmart_wait(s, r, settings) if r is not None else None)
+
+    def walmart_wait(s: Session, run: Run, settings) -> dict:
+        """The waiting-for-Walmart banner and the run's Walmart export notes."""
+        notes: list[tuple[str, str]] = []
+        for e in export_events(data_dir, run.id):
+            if e["event"] == ATTACHED:
+                try:  # log times are UTC; `when` shows naive UTC in local time
+                    at = when(datetime.fromisoformat(e["ts"]).replace(tzinfo=None))
+                except (KeyError, ValueError):
+                    at = "–"
+                notes.append(("", f"Walmart prices from your export {e.get('file')}, added {at}."))
+            elif e["event"] == IGNORED:
+                notes.append(("warn", f"A later Walmart export ({e.get('file')}) was not used: only the first export "
+                                      "for a run is added. “Upload Walmart List and Run” starts a fresh run with it."))
+            elif e["event"] == FAILED:
+                notes.append(("bad", f"The Walmart export {e.get('file')} could not be used: {e.get('error')}"))
+        started = local(run.started_at)
+        waiting = is_waiting(s, run) and started is not None and started.date() == date.today()
+        return dict(run_id=run.id, waiting=waiting, notes=notes, watching=watcher is not None,
+                    folder=(watcher.folder if watcher and watcher.folder else export_folder(settings)),
+                    problem=watcher.problem if watcher else None)
+
+    @app.get("/runs/{run_id}/walmart-wait", response_class=HTMLResponse)
+    def runs_walmart_wait(request: Request, run_id: int, s: Session = Depends(db)):
+        """Polled by the banner: reload the review once the export has been added."""
+        run = s.get(Run, run_id)
+        if run is None:
+            raise HTTPException(404, f"No run {run_id}")
+        w = walmart_wait(s, run, load_settings(config_path))
+        if not w["waiting"]:
+            return HTMLResponse("", headers={"HX-Refresh": "true"})
+        return page(request, "_walmart_wait.html", wait=w)
 
     @app.post("/attention/ignore")
     def attention_ignore(note: list[str] = Form([]), back: str = Form("/"), s: Session = Depends(db)):

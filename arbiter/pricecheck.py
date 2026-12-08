@@ -444,3 +444,96 @@ def run_price_check(
         session.commit()
         log.event("run_finished", run_id=run.id, status=run.status, error_summary=run.error_summary)
     return RunResult(run.id, run.status, results, run.error_summary)
+
+
+BLOCKED_NOTE = json.dumps(["blocked"])  # parse_warnings of a listing a bot check kept from being read
+
+
+def blocked_count(session: Session, run_id: int, store: str) -> int:
+    return len(session.scalars(select(Observation.id).where(
+        Observation.run_id == run_id, Observation.store == store, Observation.parse_warnings == BLOCKED_NOTE)).all())
+
+
+def retry_blocked(
+    session: Session,
+    settings: Settings,
+    selectors: dict,
+    run_id: int,
+    store: str = "amazon",
+    *,
+    headless: bool | None = None,
+    data_dir: Path = DATA_DIR,
+    echo=None,
+    time_left_sec: float = RUN_TIMEOUT_SEC,
+    open_browser=None,
+    adapter_factory=None,
+) -> StoreResult | None:
+    """The scheduled run's one retry: read again, in the same run, the listings a bot check stopped.
+
+    Caller holds the RunLock. Returns None when nothing was blocked. The run is marked running
+    while the retry reads, then its status and summary are worked out again and it is re-evaluated."""
+    from sqlalchemy import delete
+
+    if open_browser is None:
+        from arbiter.browser.profile import open_profile as open_browser
+    if adapter_factory is None:
+        from arbiter.stores.amazon import AmazonAdapter
+        from arbiter.stores.walmart import WalmartAdapter
+        adapter_factory = {"amazon": AmazonAdapter, "walmart": WalmartAdapter}[store]
+    from arbiter.stores.common import location_text
+
+    run = session.get(Run, run_id)
+    old = list(session.scalars(select(Observation).where(
+        Observation.run_id == run_id, Observation.store == store, Observation.parse_warnings == BLOCKED_NOTE)))
+    if run is None or not old:
+        return None
+    old_ids = {o.option_id: o.id for o in old}
+    rng = random.Random()
+    options = [session.get(Option, o.option_id) for o in old]
+    rng.shuffle(options)
+    log = RunLog(data_dir / "logs" / f"run-{run_id}.jsonl", echo=echo)
+    prev_status, prev_summary = run.status, run.error_summary
+    run.status = "running"
+    session.commit()
+    log.event("store_retry", store=store, total=len(options))
+    log.event("store_started", store=store, order=[o.id for o in options], total=len(options), retry=True)
+    res: StoreResult | None = None
+    try:
+        with open_browser(settings.browser, headless=headless) as ctx:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            sel = selectors[store]
+            res = check_store(
+                session, run_id, adapter_factory(page, sel, rng), options, Pacer(settings.browser, rng), log,
+                DebugSaver(data_dir / "debug" / str(run_id)), time.monotonic() + time_left_sec,
+                location_reader=lambda p, s=sel: location_text(p, s),
+            )
+        log.event("store_finished", store=store, status=res.status, read=res.read, unavailable=res.unavailable,
+                  failed=res.failed, skipped=res.skipped, pages=res.pages, retry=True)
+    finally:
+        session.rollback()
+        # Drop the old "blocked" rows of the listings that now have a newer observation.
+        newer = set(session.scalars(select(Observation.option_id).where(
+            Observation.run_id == run_id, Observation.store == store, Observation.id.not_in(list(old_ids.values())))))
+        for option_id, obs_id in old_ids.items():
+            if option_id in newer:
+                session.execute(delete(Observation).where(Observation.id == obs_id))
+        run = session.get(Run, run_id)
+        if res is None:
+            run.status = prev_status
+            run.error_summary = "; ".join(x for x in (prev_summary, f"{store.title()} retry failed") if x)
+        else:
+            was_blocked = STATUS_MESSAGES["blocked"].format(Store=store.title(), store=store)
+            # The blocked message itself contains "; ", so take it out whole before splitting.
+            kept = [m for m in (prev_summary or "").replace(was_blocked, "").split("; ") if m.strip()]
+            run.status, msgs = summarize([res])
+            run.error_summary = "; ".join(kept + ([msgs] if msgs else [])) or None
+        run.finished_at = utcnow()
+        session.commit()
+        try:
+            evaluate_run(session, run_id, settings)
+            log.event("run_evaluated", run_id=run_id)
+        except Exception as e:
+            session.rollback()
+            log.event("evaluate_failed", error=f"{type(e).__name__}: {e}"[:300])
+        log.event("run_finished", run_id=run_id, status=run.status, error_summary=run.error_summary, retry=True)
+    return res

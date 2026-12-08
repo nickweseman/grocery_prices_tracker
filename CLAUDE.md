@@ -1,4 +1,4 @@
-The spec is SPEC.md; build one phase at a time. Next up: **Phase 5** (see "Phase 5 notes" below).
+The spec is SPEC.md; build one phase at a time. Now: **Phase 5** code built 2026-12-08 (not committed), waiting on the user's acceptance check (see "Phase 5 notes" below).
 
 ## Status
 - Phase 1 (skeleton and pricing core): done.
@@ -9,6 +9,8 @@ The spec is SPEC.md; build one phase at a time. Next up: **Phase 5** (see "Phase
 - All of the above is committed and pushed.
 
 ## Phase 5 notes (start here)
+- Built 2026-12-08: `arbiter/attach.py` (attach to a waiting run; `arbiter attach-walmart`), `arbiter/exports.py` (`ExportWatcher`, a thread started by `arbiter serve`; Downloads via the Windows known-folder API, which finds the user's moved folder), `arbiter/notify.py` (toasts), `arbiter/scheduler.py` (task XML + `schtasks`), `pricecheck.retry_blocked` (scheduled runs only, same run), the review banner (`_walmart_wait.html`, polls `/runs/<id>/walmart-wait`). Export notes (attached / ignored / failed) live in the run log. Tests: `tests/test_attach.py`, `tests/test_schedule.py`, banner tests in `tests/test_web.py`.
+- Scheduled tasks installed by the user 2026-12-08 (first price check 2026-12-09 6:00 AM). Still to do: restart `arbiter serve`, confirm the first toast and the export pickup, then the three-morning acceptance check (check `data/logs/task-run.out` and `data/logs/export-watcher.log` if something is off).
 - Read in SPEC.md first: the Phase 5 entry under "Build phases" (rewritten and approved 2026-12-08), "Walmart export pickup" under "Reading prices", "Challenge handling", "Running: CLI, schedule and headed mode" (CLI table, Scheduled tasks, Concurrency) and `schedule:` / `walmart:` under "Configuration".
 - Why the design changed: live test 2026-12-08, clicking "Go to Page 2" on the Walmart list in the automated browser brought a press-and-hold, and `?pageSize=100` is ignored. So no unattended Walmart read. The user approved: the 6:00 AM task reads **Amazon only**; the user clicks the bookmarklet in their own browser; the web app picks the export up from the Downloads folder and adds it to that morning's run.
 - To build:
@@ -34,7 +36,7 @@ The spec is SPEC.md; build one phase at a time. Next up: **Phase 5** (see "Phase
 
 ## Environment
 - Windows 11, Python 3.12 in `.venv`, pip (no uv): `.venv/Scripts/python -m pip install -r requirements.txt`
-- Tests: `.venv/Scripts/python -m pytest -q` (316 pass; parser tests load saved pages in headless Edge with JS and network off).
+- Tests: `.venv/Scripts/python -m pytest -q` (342 pass; parser tests load saved pages in headless Edge with JS and network off).
 - CLI: `.venv/Scripts/arbiter ...`; database migrations: `arbiter db upgrade`. In the `!` prompt use forward slashes (Git Bash drops backslashes).
 - Writing Python through a bash heredoc mangles regex escapes like `\b` into control characters; write scripts with the Write tool, or check with `grep -c $'\b'`.
 - Git: branch `master`, remote `origin` on GitHub.

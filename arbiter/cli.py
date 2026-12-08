@@ -405,8 +405,110 @@ def run(
                 _print_run_table(s, result.run_id)
     except AlreadyRunning as e:
         _fail(str(e))
-    if result.status not in ("completed",):
+    status = result.status
+    if trigger == "schedule" and any(r.status == "blocked" and r.store == "amazon" for r in result.stores):
+        status = _scheduled_retry(result.run_id, settings, sel, db, headless, echo) or status
+    _run_toasts(result, settings, db, trigger, stores)
+    if status not in ("completed",):
         raise typer.Exit(2)
+
+
+def _scheduled_retry(run_id: int, settings, sel, db: Path, headless: bool, echo) -> str | None:
+    """A scheduled run blocked at Amazon tries the blocked listings once more, schedule.blocked_retry_min later."""
+    import time
+
+    from arbiter.db.models import Run
+    from arbiter.pricecheck import RUN_TIMEOUT_SEC, retry_blocked
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.runlog import RunLog
+
+    log = RunLog(DATA_DIR_DEFAULT / "logs" / f"run-{run_id}.jsonl")
+    with open_session(db) as s:
+        first = s.get(Run, run_id)
+        took = ((first.finished_at - first.started_at).total_seconds()
+                if first is not None and first.finished_at and first.started_at else 0)
+    wait = settings.schedule.blocked_retry_min
+    log.event("retry_scheduled", store="amazon", minutes=wait)
+    typer.echo(f"Amazon was blocked; trying the blocked items once more in {wait} minutes.")
+    time.sleep(wait * 60)
+    try:
+        with RunLock(what="price check retry"):
+            with open_session(db) as s:
+                res = retry_blocked(s, settings, sel, run_id, "amazon", headless=headless or None, echo=echo,
+                                    time_left_sec=max(RUN_TIMEOUT_SEC - took, 60))
+                run = s.get(Run, run_id)
+                typer.echo(f"\nRun {run_id} after the retry: {run.status}")
+                if run.error_summary:
+                    typer.secho(f"  {run.error_summary}", fg=typer.colors.YELLOW)
+                return run.status if res is not None else None
+    except AlreadyRunning:
+        log.event("retry_skipped", store="amazon", reason="another run was using the browser profile")
+        typer.secho("Retry skipped: another run is using the browser profile.", fg=typer.colors.YELLOW)
+        return None
+
+
+def _run_toasts(result, settings, db: Path, trigger: str, stores: list[str]) -> None:
+    """Signed-out reminder for any run; for a scheduled Amazon-only run, "Amazon prices ready" (or
+    "Review ready" when the Walmart export was added during the blocked retry's wait)."""
+    from sqlalchemy import func, select
+
+    from arbiter.attach import stores_read
+    from arbiter.db.models import Evaluation, Observation
+    from arbiter.notify import amazon_ready_text, review_ready_text, review_url, signed_out_text, toast
+    from arbiter.pricecheck import blocked_count
+
+    url = review_url(settings)
+    with open_session(db) as s:
+        signed_out = sorted({o for (o,) in s.execute(
+            select(Observation.store).where(Observation.run_id == result.run_id,
+                                            Observation.parse_warnings == json.dumps(["signed out"])))})
+        if signed_out:
+            toast(*signed_out_text(signed_out), url)
+        if trigger != "schedule" or "walmart" in stores:
+            return
+        if "walmart" in stores_read(s, result.run_id):
+            tiers = dict(s.execute(select(Evaluation.cross_tier, func.count())
+                                   .where(Evaluation.run_id == result.run_id).group_by(Evaluation.cross_tier)).all())
+            toast(*review_ready_text(tiers.get("strong_buy", 0), tiers.get("buy", 0)), url)
+        elif "amazon" in stores_read(s, result.run_id) and "amazon" not in signed_out:
+            toast(*amazon_ready_text(blocked_count(s, result.run_id, "amazon")), url)
+
+
+@app.command("attach-walmart")
+def attach_walmart_cmd(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The exported Walmart-List-*.tsv"),
+    run_id: Optional[int] = typer.Option(None, "--run", help="Default: today's latest run waiting for Walmart"),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Add an exported Walmart List to a run that read Amazon but not Walmart (no browser, no new run)."""
+    from arbiter.attach import AttachError, attach_walmart, waiting_run
+    from arbiter.notify import review_ready_text, review_url, toast
+
+    settings = load_settings(config)
+    try:
+        text = file.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        _fail(f"Walmart list file: {e}")
+    with open_session(db) as s:
+        if run_id is None:
+            run = waiting_run(s)
+            if run is None:
+                _fail("No run started today is waiting for Walmart (one that read Amazon but not Walmart). "
+                      "Use --run, or `arbiter run --walmart-file` for a fresh run.")
+            run_id = run.id
+        try:
+            res = attach_walmart(s, settings, run_id, text, file.name, data_dir)
+        except AttachError as e:
+            _fail(f"Not added: {e}")
+        w = res.walmart
+        typer.echo(f"Added {file.name} to run {run_id}: {w.read} read, {w.unavailable} not available, "
+                   f"{w.failed} not on the list. Copy kept as {res.saved}")
+        for m in res.warnings:
+            typer.secho(f"  {m}", fg=typer.colors.YELLOW)
+        typer.echo(f"Review ready: {res.strong_buys} Strong Buys, {res.buys} Buys")
+    toast(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
 
 
 @app.command()
@@ -552,9 +654,79 @@ def serve(
     if settings.web.host not in LOOPBACK:
         _fail(f"web.host must be 127.0.0.1 or localhost, not {settings.web.host!r}")
     port = port or settings.web.port
+    from arbiter.exports import export_folder
+
     typer.echo(f"Arbiter web app: http://{settings.web.host}:{port}")
-    uvicorn.run(create_app(db, config), host=settings.web.host, port=port, log_level="warning")
+    typer.echo(f"Watching {export_folder(settings)} for Walmart-List-*.tsv exports")
+    uvicorn.run(create_app(db, config, watch_exports=True), host=settings.web.host, port=port, log_level="warning")
+
+
+schedule_app = typer.Typer(help="Windows scheduled tasks (daily price check, web app at logon)",
+                            no_args_is_help=True)
+app.add_typer(schedule_app, name="schedule")
+
+
+@schedule_app.command("install")
+def schedule_install(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the commands and task files; change nothing"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation"),
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+):
+    """Create (or replace) the "Arbiter price check" and "Arbiter web app" scheduled tasks."""
+    from arbiter import scheduler
+
+    settings = load_settings(config)
+    plan = scheduler.install_plan(settings)
+    for task in plan:
+        typer.echo(f"{task.name}: {task.summary}")
+        typer.echo(f"  task file: {task.xml_path}")
+        typer.echo(f"  > {scheduler.show(task.create_cmd())}")
+    if dry_run:
+        scheduler.write_xml(plan)
+        typer.echo("\nDry run: task files written, no task was created.")
+        return
+    if not yes:
+        typer.confirm("Create these scheduled tasks?", abort=True)
+    scheduler.write_xml(plan)
+    try:
+        for task in plan:
+            typer.echo(scheduler.run_schtasks(task.create_cmd()))
+    except scheduler.SchtasksError as e:
+        _fail(str(e))
+    typer.echo("Installed. The web app starts at your next logon; start it now with `arbiter serve` if it is not running.")
+
+
+@schedule_app.command("remove")
+def schedule_remove(yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation")):
+    """Delete the Arbiter scheduled tasks."""
+    from arbiter import scheduler
+
+    for name in scheduler.TASK_NAMES:
+        typer.echo(f"  > {scheduler.show(scheduler.delete_cmd(name))}")
+    if not yes:
+        typer.confirm("Delete these scheduled tasks?", abort=True)
+    for name in scheduler.TASK_NAMES:
+        try:
+            typer.echo(scheduler.run_schtasks(scheduler.delete_cmd(name)))
+        except scheduler.SchtasksError as e:
+            typer.secho(str(e), fg=typer.colors.YELLOW)
+
+
+def _windowless_output() -> None:
+    """Under pythonw (the scheduled tasks) there is no console: send output to data/logs/task-<command>.out."""
+    import sys
+    from datetime import datetime
+
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    cmd = next((a for a in sys.argv[1:] if not a.startswith("-")), "arbiter")
+    out = DATA_DIR_DEFAULT / "logs" / f"task-{cmd}.out"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(out, "a", encoding="utf-8", buffering=1)
+    fh.write(f"\n==== {datetime.now():%Y-%m-%d %H:%M:%S} arbiter {' '.join(sys.argv[1:])}\n")
+    sys.stdout = sys.stderr = fh
 
 
 if __name__ == "__main__":
+    _windowless_output()
     app()

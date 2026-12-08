@@ -135,6 +135,9 @@ class Walmart(_Section):
     # One Walmart List holding every tracked item. When set, Walmart prices are read from
     # this single page instead of one product page per item (which Walmart's bot check blocks).
     list_url: str | None = Field(None, pattern=r"^https://www\.walmart\.com/lists/")
+    # Folder the bookmarklet's export (Walmart-List-*.tsv) lands in; the web app picks new exports
+    # up from it. None: the Windows Downloads folder.
+    export_dir: str | None = None
 
 
 class Settings(_Section):
