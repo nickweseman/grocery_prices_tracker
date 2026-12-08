@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from arbiter.db import open_session
-from arbiter.db.models import Option, Product
+from arbiter.db.models import Observation, Option, Product
 from arbiter.evaluate import evaluate_runs
 from arbiter.fetchitem import FetchResult, StoreFetch
 from arbiter.web.jobs import FetchStatus
@@ -44,6 +44,22 @@ class FakeLauncher:
 
     def start_login(self):
         self.logins += 1
+
+    carts: list = []
+    carts_running = False
+
+    def start_carts(self, run_id):
+        self.carts = [*self.carts, run_id]
+        self.carts_running = True
+
+    def carts_active(self):
+        return self.carts_running
+
+    def carts_failure(self):
+        return None
+
+    def busy(self):
+        return self.active or self.carts_running
 
 
 @pytest.fixture
@@ -351,3 +367,100 @@ def test_review_shows_size_suggestion(client, s, settings):
     r = client.get("/")
     assert "Larger size: Amazon 48 oz, 33% cheaper per oz, +$4.00" in flat(r.text)
     assert "Amazon 48 oz (other size)" in r.text
+
+
+# ---- cart step (Phase 4) ------------------------------------------------------------
+
+def cart_setup(s, settings):
+    """Milk wins at Amazon ($4.00), bread at Walmart ($3.00): both carts short of their minimums."""
+    m = milk(s)
+    bread = add_pair(s, name="Bread", amazon_asin="B00EXAMPL2", walmart_item_id="222", amazon_size=D(20),
+                     walmart_size=D(20))
+    run = make_run(s)
+    obs(s, run, m, "amazon", "4.00")
+    obs(s, run, m, "walmart", "4.50")
+    obs(s, run, bread, "amazon", "4.00")
+    obs(s, run, bread, "walmart", "3.00")
+    evaluate_runs(s, settings)
+    return run, m, bread
+
+
+def review_form(m, bread, qty_bread="2"):
+    return {"approve": [str(m.id), str(bread.id)],
+            f"option-{m.id}": str(opt(m, "amazon").id), f"qty-{m.id}": "1",
+            f"option-{bread.id}": str(opt(bread, "walmart").id), f"qty-{bread.id}": qty_bread}
+
+
+def test_cart_plan_confirm_add_and_mark(client, launcher, s, settings):
+    from arbiter.db.models import CartPlan
+    run, m, bread = cart_setup(s, settings)
+    r = client.post(f"/runs/{run.id}/plan", data=review_form(m, bread))
+    page = flat(r.text)
+    assert r.status_code == 200 and "Confirm the cart plan" in page
+    assert "Amazon is $21.00 short." in page and "Walmart is $29.00 short." in page
+    assert 'name="extra"' in page  # both short: extras suggested, not ticked
+    assert "addToCart?items=222_2" in page and "AssociateTag=YOUR_TAG&amp;ASIN.1=B00EXAMPL1&amp;Quantity.1=1" in page
+    lines = [f"{m.id}:{opt(m, 'amazon').id}:1", f"{bread.id}:{opt(bread, 'walmart').id}:2"]
+
+    # Ticking "raise bread to 3" updates the totals.
+    extra = f"qty:{bread.id}:{opt(bread, 'walmart').id}:3"
+    r = client.post(f"/runs/{run.id}/plan/preview", data={"line": lines, "extra": [extra]})
+    assert "$9.00" in r.text and "addToCart?items=222_3" in r.text
+
+    r = client.post(f"/runs/{run.id}/carts", data={"line": lines, "extra": [extra]})
+    assert r.status_code == 200 and r.headers["HX-Redirect"] == f"/runs/{run.id}/carts"
+    assert launcher.carts == []  # the app never opens the stores for carts (decided 2026-12-08)
+    rows = {row.option_id: row for row in s.query(CartPlan)}
+    assert rows[opt(bread, "walmart").id].qty == 3 and rows[opt(m, "amazon").id].qty == 1
+
+    # The review page now shows the saved plan; the results page the URLs to open.
+    assert "Cart results for this run" in client.get("/").text
+    launcher.carts_running = False
+    page = flat(client.get(f"/runs/{run.id}/carts").text)
+    assert "Walmart cart is $26.00 short of $35.00." in page
+    url = "https://www.walmart.com/sc/cart/addToCart?items=222_3"
+    assert f'href="{url}"' in page and "mark these Walmart items added" in page
+    key = f"{opt(bread, 'walmart').id}_3"
+
+    # A stale page cannot mark anything; the matching URL marks the Walmart lines.
+    r = client.post(f"/runs/{run.id}/carts/mark-added", data={"store": "walmart", "expect": key + ",1"},
+                    follow_redirects=True)
+    assert "nothing was marked" in r.text
+    r = client.post(f"/runs/{run.id}/carts/mark-added", data={"store": "walmart", "expect": key},
+                    follow_redirects=True)
+    assert "Marked 1 Walmart line(s) as added." in r.text
+    s.expire_all()
+    assert s.get(CartPlan, (run.id, opt(bread, "walmart").id)).added_qty == 3
+    assert "in the cart" in r.text
+
+
+def test_cart_add_refused_when_empty_allowed_while_busy(client, launcher, s, settings):
+    run, m, bread = cart_setup(s, settings)
+    r = client.post(f"/runs/{run.id}/carts", data={})
+    assert "Nothing to add" in r.text and launcher.carts == []
+    launcher.active = True  # a price check running does not matter: saving the plan uses no browser
+    r = client.post(f"/runs/{run.id}/carts", data={"line": [f"{m.id}:{opt(m, 'amazon').id}:1"]})
+    assert r.headers["HX-Redirect"] == f"/runs/{run.id}/carts" and launcher.carts == []
+    assert client.post(f"/runs/{run.id}/carts", data={"line": ["x"]}).status_code == 400
+    assert client.post("/runs/999/plan", data={}).status_code == 404
+
+
+def test_cart_status_polling(client, launcher, s, settings):
+    run, m, bread = cart_setup(s, settings)
+    launcher.carts_running = True
+    assert "Adding items" in client.get(f"/runs/{run.id}/carts/status").text
+    launcher.carts_running = False
+    assert client.get(f"/runs/{run.id}/carts/status").headers.get("HX-Refresh") == "true"
+    assert "No cart plan for this run yet" in client.get(f"/runs/{run.id}/carts").text
+
+
+def test_cart_results_lists_coupons_to_clip(client, s, settings):
+    """With no automated add, the user clips Amazon coupons themselves before opening the URL."""
+    run, m, bread = cart_setup(s, settings)
+    ob = s.query(Observation).filter_by(run_id=run.id, option_id=opt(m, "amazon").id).one()
+    ob.coupon_type, ob.coupon_value = "pct", D("0.10")
+    s.commit()
+    client.post(f"/runs/{run.id}/carts", data={"line": [f"{m.id}:{opt(m, 'amazon').id}:1"]})
+    page = flat(client.get(f"/runs/{run.id}/carts").text)
+    assert "First clip these coupons" in page and "Add to Cart" in page
+    assert f'href="https://www.amazon.com/dp/{opt(m, "amazon").listing_id}"' in page

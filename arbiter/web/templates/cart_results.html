@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% set active = 'review' %}
+{% block title %}Carts · run {{ run.id }}{% endblock %}
+{% block content %}
+<div class="row">
+  <h1>Cart results <span class="muted small">· run {{ run.id }}</span></h1>
+  <span class="spacer"></span>
+  <a class="button secondary" href="/?run={{ run.id }}">Back to the review</a>
+</div>
+
+{% for n in notes %}<p class="note">{{ n }}</p>{% endfor %}
+{% if active_step %}
+  <div hx-get="/runs/{{ run.id }}/carts/status" hx-trigger="load, every 3s" hx-swap="innerHTML"></div>
+{% elif failure %}
+  <div class="note bad"><b>The cart step stopped with an error.</b><pre class="small">{{ failure }}</pre></div>
+{% endif %}
+{% if not has_plan %}
+  <p class="panel">No cart plan for this run yet. Tick items on the review screen and click <b>Add approved to carts</b>.</p>
+{% endif %}
+
+{% for v in views if v.lines %}
+<h2>{{ v.store|title }}</h2>
+<div class="panel">
+  <div class="row">
+    <div>Planned subtotal <b>{{ v.subtotal|money }}</b> of {{ v.minimum|money }}
+      {% if v.read_subtotal %} · cart page showed <b>${{ v.read_subtotal }}</b>{% endif %}</div>
+    <span class="spacer"></span>
+    <a href="{{ v.cart_url }}" target="_blank" rel="noopener">Open the {{ v.store|title }} cart</a>
+  </div>
+  {% if v.short %}<p class="note warn">{{ v.store|title }} cart is {{ v.short|money }} short of {{ v.minimum|money }}.</p>{% endif %}
+
+  {% if v.last_status == 'added' %}
+    <p class="note">Added by the app.{% if v.last_message %} {{ v.last_message }}{% endif %} Check the cart: items that are out of stock may have been left out.</p>
+  {% elif v.last_status == 'partial' %}
+    <p class="note warn"><b>Some items were not added.</b> {{ v.last_message }}</p>
+  {% elif v.last_status == 'blocked' %}
+    <p class="note bad"><b>{{ v.store|title }} showed a bot check</b>, so the app stopped (it never solves these).</p>
+  {% elif v.last_status == 'signed_out' %}
+    <p class="note bad"><b>{{ v.store|title }} is signed out.</b> {{ v.last_message }}</p>
+  {% elif v.last_status == 'failed' %}
+    <p class="note bad"><b>The add did not work.</b> {{ v.last_message }}</p>
+  {% endif %}
+
+  {% if v.pending_lines and not active_step %}
+    <div class="note warn">
+      <b>{{ v.pending_count }} line{{ 's' if v.pending_count != 1 }} not in the cart yet.</b>
+      {% if v.pending_url %}
+        {% if v.clip %}
+          <div>First clip these coupons on Amazon (open the item, tick its coupon box):
+            <ul>{% for p in v.clip %}<li><a href="https://www.amazon.com/dp/{{ p.listing_id }}" target="_blank" rel="noopener">{{ p.name }}</a></li>{% endfor %}</ul></div>
+        {% endif %}
+        Open this link once in your own browser{% if v.store == 'amazon' %}, then click Amazon's <b>Add to Cart</b> button on the page it shows{% endif %}.
+        Then mark them added here. Each open adds every item again.
+        <div style="margin:.4rem 0"><a class="url" href="{{ v.pending_url }}" target="_blank" rel="noopener">{{ v.pending_url }}</a></div>
+      {% else %}
+        Add them in your own browser from their product pages, then mark them added here:
+        <ul>{% for p in v.pending_lines %}<li><a href="https://www.amazon.com/dp/{{ p.listing_id }}" target="_blank" rel="noopener">{{ p.name }}</a> × {{ p.qty }}</li>{% endfor %}</ul>
+      {% endif %}
+      <form method="post" action="/runs/{{ run.id }}/carts/mark-added" class="row">
+        <input type="hidden" name="store" value="{{ v.store }}">
+        <input type="hidden" name="expect" value="{{ v.pending_key }}">
+        <button type="submit" class="secondary">I added them: mark these {{ v.store|title }} items added</button>
+      </form>
+    </div>
+  {% endif %}
+  {% if v.last_url %}
+    <p class="small">Cart-add URL used last
+      <span class="muted">(opening it again adds every item in it again)</span>:<br>
+      <a class="url" href="{{ v.last_url }}" target="_blank" rel="noopener">{{ v.last_url }}</a></p>
+  {% endif %}
+
+  <table>
+    <thead><tr><th>Item</th><th>Listing</th><th class="num">Price</th><th class="num">Qty</th><th>Status</th></tr></thead>
+    <tbody>{% for l in v.lines %}
+      <tr>
+        <td><a href="/items/{{ l.product_id }}">{{ l.name }}</a>{% if l.source == 'filler' %} <span class="badge b-off">filler</span>{% endif %}</td>
+        <td><a href="{{ l.url }}" target="_blank" rel="noopener">{{ l.label }}</a></td>
+        <td class="num">{{ l.price|money }}</td>
+        <td class="num">{{ l.qty }}</td>
+        <td>{% if l.added_qty >= l.qty %}<span class="badge b-strong_buy">in the cart</span>
+            {% elif l.added_qty %}<span class="badge b-low">{{ l.added_qty }} in the cart, {{ l.qty - l.added_qty }} to add</span>
+            {% else %}<span class="badge b-off">not added</span>{% endif %}
+            {% if l.error %}<div class="small bad">{{ l.error }}</div>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+  </table>
+  {% if v.coupons %}
+    <p class="small">Coupons: {% for name, res in v.coupons.items() %}{{ name }}: {{ res }}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

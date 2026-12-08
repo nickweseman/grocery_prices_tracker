@@ -132,7 +132,7 @@
           <select name="option-{{ r.item.id }}" class="choice" aria-label="What to buy for {{ r.item.name }}">
             {% for c in r.choices %}
               <option value="{{ c.option.id }}" data-store="{{ c.option.store }}" data-price="{{ c.cart_price }}"
-                      data-qty="{{ c.option.qty }}" {% if c.option.id == r.chosen %}selected{% endif %}>{{ c.label }}</option>
+                      data-qty="{{ c.option.qty }}" {% if c.option.id == r.chosen %}selected{% endif %}>{{ c.label }} · {{ c.cart_price|money }} · {{ c.unit_cents|cents }}/{{ c.unit }}</option>
             {% endfor %}
           </select>
         {% endif %}
@@ -145,19 +145,23 @@
         <span class="badge b-{{ r.hist_tier }}">{{ r.hist_label(settings.history.min_obs) }}</span>
         {% if r.all_time_low %}<span class="badge b-low">All-time low</span>{% endif %}
       </td>
-      <td><input class="qty" type="number" min="1" name="qty-{{ r.item.id }}" value="{{ r.qty }}" aria-label="Quantity of {{ r.item.name }}"></td>
+      <td><input class="qty" type="number" min="1" max="99" name="qty-{{ r.item.id }}" value="{{ r.qty }}" aria-label="Quantity of {{ r.item.name }}">
+        {% if r.added_qty %}<div class="small muted" title="Already put in the cart by the app for this run">{{ r.added_qty }} in cart</div>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 <p class="row">
-  <button type="button" disabled title="The cart step arrives in Phase 4">Add approved to carts</button>
-  <span class="muted small">The cart step (Phase 4) is not built yet; ticks and quantities here are not saved.</span>
+  <button type="button" hx-post="/runs/{{ rv.run.id }}/plan" hx-include="#approve-form" hx-target="#cart-panel" hx-swap="innerHTML"
+          title="Plans the carts (free-delivery filler) and asks you to confirm before anything is added">Add approved to carts</button>
+  {% if rv.has_plan %}<a href="/runs/{{ rv.run.id }}/carts">Cart results for this run</a>
+    <span class="muted small">Ticks, sizes and quantities show the saved plan.</span>{% endif %}
 </p>
 {% else %}
   <p class="muted">No item had a price at either store in this run.</p>
 {% endif %}
 </form>
+<div id="cart-panel"></div>
 
 <h2>Subscribe &amp; Save picks</h2>
 {% if rv.sns_picks %}

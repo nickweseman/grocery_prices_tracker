@@ -18,8 +18,25 @@
     </nav>
   </header>
   <main>
+    {# htmx drops error replies silently; this shows them (an action that "does nothing" was failing). #}
+    <div id="htmx-error" class="note bad" role="alert" hidden></div>
     {% block content %}{% endblock %}
   </main>
+  <script>
+    (function () {
+      const box = document.getElementById("htmx-error");
+      function show(msg) { box.textContent = msg; box.hidden = false; box.scrollIntoView({block: "nearest"}); }
+      document.body.addEventListener("htmx:beforeRequest", () => { box.hidden = true; });
+      document.body.addEventListener("htmx:responseError", (e) => {
+        const x = e.detail.xhr;
+        const text = (x.responseText || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+        show(`That action failed: the app answered ${x.status}${text ? ": " + text : ""}. If it says Internal Server Error, the arbiter serve window has the details.`);
+      });
+      document.body.addEventListener("htmx:sendError", () => {
+        show("Could not reach the app. Is arbiter serve still running?");
+      });
+    })();
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -106,6 +106,7 @@ def _observation(run_id: int, option: Option, offer: Offer | None, warnings: lis
         coupon_type=o.coupon_type if o else None,
         coupon_value=o.coupon_value if o else None,
         coupon_applies_to_sns=o.coupon_applies_to_sns if o else None,
+        coupon_applies_to_cart=o.coupon_applies_to_cart if o else None,
         walmart_cash=o.walmart_cash if o else None,
         sold_by=o.sold_by if o else None,
         raw_size_text=o.raw_size_text if o else None,

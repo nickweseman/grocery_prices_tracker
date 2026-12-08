@@ -14,13 +14,13 @@ SPEC_COLUMNS = {
     "options": {"id", "product_id", "store", "listing_id", "size", "qty", "role", "active", "created_at"},
     "runs": {"id", "started_at", "finished_at", "trigger", "status", "error_summary"},
     "observations": {"id", "run_id", "option_id", "store", "available", "list_price", "sns_price",
-                     "coupon_type", "coupon_value", "coupon_applies_to_sns", "walmart_cash", "sold_by", "raw_size_text",
+                     "coupon_type", "coupon_value", "coupon_applies_to_sns", "coupon_applies_to_cart", "walmart_cash", "sold_by", "raw_size_text",
                      "scraped_at", "parse_warnings"},
     "evaluations": {"run_id", "product_id", "amazon_option_id", "walmart_option_id", "amazon_effective_unit",
                     "walmart_effective_unit", "winner", "winner_channel", "edge_pct", "cross_tier",
                     "suggest_larger_option_id", "suggest_larger_pct", "suggest_smaller_option_id", "suggest_smaller_pct",
                     "hist_percentile", "hist_tier", "hist_n"},
-    "cart_plans": {"run_id", "option_id", "store", "qty", "source", "added_ok", "added_at", "error"},
+    "cart_plans": {"run_id", "option_id", "store", "qty", "source", "added_qty", "added_ok", "added_at", "error"},
     "ignored_warnings": {"option_id", "message", "created_at"},
 }
 

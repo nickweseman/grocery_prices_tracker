@@ -1,0 +1,62 @@
+{# Step 3-4 of the approval flow: filler moves and suggestions, live totals, then Add to carts. #}
+<div class="panel" id="cart-confirm">
+  <div class="row"><h2 style="margin:0">Confirm the cart plan</h2><span class="spacer"></span>
+    <button type="button" class="secondary" onclick="document.getElementById('cart-panel').innerHTML=''">Cancel</button></div>
+  {% if latest and latest.id != run.id %}
+    <p class="note warn">This plan uses run {{ run.id }}, not the latest run ({{ latest.id }}): prices may be out of date.</p>
+  {% endif %}
+  {% for n in notes %}<p class="note warn small">{{ n }}</p>{% endfor %}
+
+  <form id="confirm-form" hx-post="/runs/{{ run.id }}/plan/preview" hx-trigger="change" hx-target="#cart-totals" hx-swap="innerHTML">
+    {% for l in lines %}<input type="hidden" name="line" value="{{ l.item.product_id }}:{{ l.pick.option_id }}:{{ l.qty }}">{% endfor %}
+
+    {% if result.needed %}
+      <p>Approved items:
+        {% for store in ['amazon', 'walmart'] %}{{ store|title }} {{ result.subtotals[store]|money }} of {{ settings.minimums[store]|money }}{% if not loop.last %} · {% endif %}{% endfor %}.
+        {% for store, amt in result.short.items() %}<b>{{ store|title }} is {{ amt|money }} short.</b> {% endfor %}</p>
+    {% else %}
+      <p class="muted">No filler needed: every cart with items clears its minimum.</p>
+    {% endif %}
+
+    {% if result.moves %}
+      <h3 class="small">Moves of near-tie items <span class="muted">(selected; untick to keep an item where it is)</span></h3>
+      <table>
+        <thead><tr><th></th><th>Item</th><th>From</th><th>To</th><th class="num">Extra cost</th></tr></thead>
+        <tbody>{% for m in result.moves %}
+          <tr>
+            <td><input type="checkbox" name="move" value="{{ m.key }}" checked aria-label="Move {{ m.name }}"></td>
+            <td>{{ m.name }}</td>
+            <td>{{ m.from_pick.label }} × {{ m.from_qty }} <span class="muted small">({{ (m.from_pick.price * m.from_qty)|money }})</span></td>
+            <td>{{ m.to_pick.label }} × {{ m.to_qty }} <span class="muted small">({{ (m.to_pick.price * m.to_qty)|money }})</span></td>
+            <td class="num">{{ '+' if m.extra_cost >= 0 }}{{ m.extra_cost|money }}</td>
+          </tr>{% endfor %}</tbody>
+      </table>
+      <p class="muted small">Extra cost is after card cashback: how much more the item costs at the store it moves to.</p>
+    {% elif result.needed and result.short|length == 1 %}
+      <p class="muted small">No near-tie move covers the shortfall.</p>
+    {% endif %}
+
+    {% if result.extras %}
+      <h3 class="small">Suggested extras <span class="muted">(added only if you tick them; prices per unit are after card cashback)</span></h3>
+      <table>
+        <thead><tr><th></th><th>Store</th><th>Suggestion</th><th class="num">Adds</th></tr></thead>
+        <tbody>{% for e in result.extras %}
+          <tr>
+            <td><input type="checkbox" name="extra" value="{{ e.key }}" aria-label="{{ e.text }}"></td>
+            <td>{{ e.store|title }}</td>
+            <td>{{ e.text }}{% if e.detail %}<div class="small muted">{{ e.detail }}</div>{% endif %}</td>
+            <td class="num">{{ '+' if e.add >= 0 }}{{ e.add|money }}</td>
+          </tr>{% endfor %}</tbody>
+      </table>
+    {% endif %}
+
+    <div id="cart-totals">{% include "_cart_totals.html" %}</div>
+
+    <p class="row">
+      <button type="button" hx-post="/runs/{{ run.id }}/carts" hx-include="#confirm-form" hx-target="#cart-totals" hx-swap="innerHTML"
+              hx-disabled-elt="this" hx-indicator="#adding">Save plan and show cart links</button>
+      <span id="adding" class="htmx-indicator small">Saving the plan…</span>
+      <span class="muted small">Saves the plan and shows one link per store. You open each link in your own browser (it fills that cart), then mark the items added. The app does not open the stores.</span>
+    </p>
+  </form>
+</div>

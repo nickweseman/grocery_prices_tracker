@@ -68,6 +68,29 @@ class Launcher:
             return None
         return _tail(self.data_dir / "logs" / "web-run.out") or f"exit code {p.returncode}"
 
+    # ---- cart step ----------------------------------------------------------------
+    carts_proc: subprocess.Popen | None = None
+
+    def carts_active(self) -> bool:
+        return self.carts_proc is not None and self.carts_proc.poll() is None
+
+    def start_carts(self, run_id: int) -> None:
+        self.carts_proc = self._spawn(
+            ["carts", "--run", str(run_id), "--db", str(self.db_path), "--config", str(self.config_path),
+             "--data-dir", str(self.data_dir)],
+            "web-carts.out")
+
+    def carts_failure(self) -> str | None:
+        """Why the last cart step started here ended with an error (exit code 1), if it did."""
+        p = self.carts_proc
+        if p is None or p.poll() is None or p.returncode in (0, 2):
+            return None
+        return _tail(self.data_dir / "logs" / "web-carts.out") or f"exit code {p.returncode}"
+
+    def busy(self) -> bool:
+        """A price check or cart step started here is using the browser profile."""
+        return self.run_active() or self.carts_active()
+
     # ---- Add form fetch -----------------------------------------------------------
     def _fetch_out(self, job: str) -> Path:
         return self.data_dir / "fetch" / f"{job}.json"

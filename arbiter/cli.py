@@ -10,6 +10,7 @@ import typer
 from pydantic import ValidationError
 
 from arbiter import items as catalog
+from arbiter.config import DATA_DIR as DATA_DIR_DEFAULT
 from arbiter.config import DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
 from arbiter.db import open_session, upgrade
 
@@ -322,7 +323,8 @@ def _print_run_table(s, run_id: int) -> None:
             if obs.sns_price is not None:
                 parts.append(f"S&S {_money(obs.sns_price)}")
             if obs.coupon_type == "pct":
-                parts.append(f"coupon {obs.coupon_value * 100:g}%" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
+                parts.append(f"coupon {obs.coupon_value * 100:g}%" + (
+                    " (S&S only)" if obs.coupon_applies_to_cart is False else " (also S&S)" if obs.coupon_applies_to_sns else ""))
             elif obs.coupon_type == "amount":
                 parts.append(f"coupon {_money(obs.coupon_value)}" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
             if obs.walmart_cash:
@@ -428,6 +430,83 @@ def evaluate(
             return
         done = evaluate_runs(s, settings, only_missing=not all_runs)
     typer.echo(f"Evaluated run(s): {', '.join(map(str, done))}" if done else "Nothing to evaluate.")
+
+
+@app.command()
+def carts(
+    run_id: int = typer.Option(..., "--run", help="The run whose saved plan to add"),
+    store: Optional[str] = typer.Option(None, "--store", help="amazon or walmart (default: both)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Same as the default: show the plan and URLs, add nothing"),
+    use_browser: bool = typer.Option(False, "--browser",
+                                     help="Test only: try the adds in the automated Edge (Walmart refuses it)"),
+    headless: bool = typer.Option(False, "--headless", help="Experimental: more likely to trigger bot checks"),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Show a run's approved plan and the cart-add URLs to open in your own browser.
+
+    The app does not fill the carts itself (decided 2026-12-08): open each URL, then mark the
+    items added on the cart results page."""
+    from arbiter.carts import cart_urls, pending, plan_rows, run_cart_step
+    from arbiter.db.models import Run
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.runlog import RunLog
+    from arbiter.stores.base import load_selectors
+
+    if store is not None and store not in ("amazon", "walmart"):
+        _fail("--store must be amazon or walmart")
+    stores = [store] if store else ["walmart", "amazon"]
+    settings = load_settings(config)
+    sel = load_selectors()
+    with open_session(db) as s:
+        run = s.get(Run, run_id)
+        if run is None:
+            _fail(f"no run with id {run_id}")
+        if not plan_rows(s, run_id):
+            _fail(f"Run {run_id} has no saved plan: approve items on the review screen first.")
+        pend = pending(s, run_id)
+        urls = cart_urls(pend, sel)
+        for st in stores:
+            typer.echo(f"{st.title()}: {len(pend[st])} line(s) to add")
+            for p in pend[st]:
+                typer.echo(f"  {p.name[:40]:40} {p.label:22} qty {p.qty}")
+            if urls[st]:
+                typer.echo(f"  URL: {urls[st]}")
+        if dry_run or not use_browser:
+            run_cart_step(s, run, settings, sel, stores=stores, dry_run=True,
+                          log=RunLog(data_dir / "logs" / f"run-{run_id}.jsonl"))
+            typer.echo("Nothing was added. Open each URL in your own browser, then mark the items added "
+                       f"on the cart results page (/runs/{run_id}/carts).")
+            return
+        if not any(pend[st] for st in stores):
+            typer.echo("Everything in the plan is already in the carts.")
+            return
+        typer.echo("Opening Edge to add the items…")
+        try:
+            with RunLock(what="cart step"):
+                results = run_cart_step(s, run, settings, sel, stores=stores, headless=headless or None,
+                                        log=RunLog(data_dir / "logs" / f"run-{run_id}.jsonl"),
+                                        debug_dir=data_dir / "debug" / str(run_id))
+        except AlreadyRunning as e:
+            _fail(str(e))
+    failed = False
+    with open_session(db) as s:
+        still = cart_urls(pending(s, run_id), sel)
+    for r in results:
+        if r.status == "nothing":
+            continue
+        line = f"{r.store.title()}: {r.status}" + (f" ({r.message})" if r.message else "")
+        if r.subtotal is not None:
+            line += f", cart subtotal ${r.subtotal:.2f}"
+        typer.echo(line)
+        if r.status not in ("added",):
+            failed = True
+            if still.get(r.store):
+                # Only what is not in the cart yet: the URLs add blindly.
+                typer.echo(f"  Open this URL once in your own browser to add the rest: {still[r.store]}")
+    if failed:
+        raise typer.Exit(2)
 
 
 @app.command("fetch-item", hidden=True)

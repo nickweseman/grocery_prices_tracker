@@ -18,12 +18,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from arbiter import carts as cartstep
 from arbiter import items as catalog
 from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
 from arbiter.db import make_engine, upgrade
 from arbiter.db.models import Evaluation, IgnoredWarning, Observation, Option, Product, Run
 from arbiter.evaluate import thresholds
 from arbiter.fetchitem import FetchResult
+from arbiter.filler import apply_choices, plan_filler, subtotals
 from arbiter.review import (
     CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, ignored_keys, latest_run, local,
     product_url, read_log, run_progress, warnings_of,
@@ -171,8 +173,9 @@ def create_app(
                    s: Session = Depends(db)):
         if store not in ("", "amazon", "walmart"):
             raise HTTPException(400, "store must be amazon or walmart")
-        if launcher.run_active() or current_run(s) is not None:
-            return page(request, "_progress.html", message="A run is already in progress.", shown=shown,
+        if launcher.busy() or current_run(s) is not None:
+            msg = "The cart step is using the browser." if launcher.carts_active() else "A run is already in progress."
+            return page(request, "_progress.html", message=msg, shown=shown,
                         progress=None, starting=launcher.run_active(), failure=None, newer=None)
         launcher.start_run(store or None)
         return page(request, "_progress.html", progress=None, starting=True, failure=None, newer=None, shown=shown)
@@ -198,8 +201,8 @@ def create_app(
             return reply(400, error="The file is not UTF-8 text.")
         except ParseError as e:
             return reply(400, error=f"Not used: {e}.")
-        if launcher.run_active() or current_run(s) is not None:
-            return reply(409, error="A run is already in progress; upload the file again when it finishes.")
+        if launcher.busy() or current_run(s) is not None:
+            return reply(409, error="A run or the cart step is using the browser; upload the file again when it finishes.")
 
         saved = data_dir / "uploads" / f"{datetime.now():%Y%m%dT%H%M%S}_{re.sub(r'[^A-Za-z0-9._-]', '_', name)}"
         saved.parent.mkdir(parents=True, exist_ok=True)
@@ -211,11 +214,128 @@ def create_app(
 
     @app.post("/login", response_class=HTMLResponse)
     def open_login(s: Session = Depends(db)):
-        if launcher.run_active() or current_run(s) is not None:
+        if launcher.busy() or current_run(s) is not None:
             return HTMLResponse('<p class="note warn">A run is using the browser profile; open it when the run finishes.</p>')
         launcher.start_login()
         return HTMLResponse('<p class="note">An Edge window opened on the Arbiter profile. Sign in or clear the check '
                             'there, close the window, then re-run the store.</p>')
+
+    # ---- Cart step ------------------------------------------------------------------
+
+    def get_run_or_404(s: Session, run_id: int) -> Run:
+        run = s.get(Run, run_id)
+        if run is None:
+            raise HTTPException(404, f"No run {run_id}")
+        return run
+
+    def review_form_plan(form, s: Session, run: Run, settings):
+        """Approved lines from the review form: approve=<item id>, option-<id>, qty-<id>."""
+        approve: set[int] = set()
+        for v in form.getlist("approve"):
+            try:
+                approve.add(int(v))
+            except ValueError:
+                raise HTTPException(400, "bad approve value")
+        options = {int(k[7:]): v for k, v in form.items() if k.startswith("option-") and k[7:].isdigit()}
+        qtys = {int(k[4:]): v for k, v in form.items() if k.startswith("qty-") and k[4:].isdigit()}
+        items = cartstep.run_items(s, run, settings)
+        lines, notes = cartstep.plan_from_form(items, approve, options, qtys, cartstep.added_rows(s, run.id))
+        return items, lines, notes
+
+    def confirm_form_plan(form, s: Session, run: Run, settings):
+        """The confirmation panel's plan: base lines (line=<item>:<option>:<qty>) with the ticked
+        moves and extras applied."""
+        approve: set[int] = set()
+        options: dict[int, str] = {}
+        qtys: dict[int, str] = {}
+        for v in form.getlist("line"):
+            try:
+                pid, oid, qty = (int(x) for x in v.split(":"))
+            except ValueError:
+                raise HTTPException(400, "bad plan line")
+            approve.add(pid)
+            options[pid], qtys[pid] = str(oid), str(qty)
+        items = cartstep.run_items(s, run, settings)
+        base, notes = cartstep.plan_from_form(items, approve, options, qtys, cartstep.added_rows(s, run.id))
+        final, more = apply_choices(items, base, set(form.getlist("move")), set(form.getlist("extra")),
+                                    settings.cashback, settings.filler.tolerance)
+        return final, notes + more
+
+    def totals_ctx(lines, settings):
+        pend = cartstep.pending_from_lines(lines)
+        return dict(final=sorted(lines, key=lambda l: (l.store, l.item.name.lower())), sub=subtotals(lines),
+                    short=cartstep.shortfall_messages(lines, settings), urls=cartstep.cart_urls(pend, sel),
+                    pend=pend)
+
+    @app.post("/runs/{run_id}/plan", response_class=HTMLResponse)
+    async def cart_plan(request: Request, run_id: int, s: Session = Depends(db)):
+        """Step 3 of the approval flow: the filler pass and the confirmation panel."""
+        settings = load_settings(config_path)
+        run = get_run_or_404(s, run_id)
+        items, lines, notes = review_form_plan(await request.form(), s, run, settings)
+        result = plan_filler(items, lines, settings.minimums, settings.filler, settings.cashback)
+        final, _ = apply_choices(items, lines, {m.key for m in result.moves}, set(), settings.cashback,
+                                 settings.filler.tolerance)
+        return page(request, "_cart_confirm.html", run=run, lines=lines, result=result, notes=notes,
+                    settings=settings, latest=latest_run(s), **totals_ctx(final, settings))
+
+    @app.post("/runs/{run_id}/plan/preview", response_class=HTMLResponse)
+    async def cart_plan_preview(request: Request, run_id: int, s: Session = Depends(db)):
+        settings = load_settings(config_path)
+        run = get_run_or_404(s, run_id)
+        final, notes = confirm_form_plan(await request.form(), s, run, settings)
+        return page(request, "_cart_totals.html", settings=settings, notes=notes, **totals_ctx(final, settings))
+
+    @app.post("/runs/{run_id}/carts", response_class=HTMLResponse)
+    async def cart_add(request: Request, run_id: int, s: Session = Depends(db)):
+        """Save the confirmed plan and show the cart results page with each store's cart-add URL.
+        The app does not open the carts itself (user's decision 2026-12-08): the user opens the URLs
+        in their own browser and marks the items added."""
+        settings = load_settings(config_path)
+        run = get_run_or_404(s, run_id)
+        final, notes = confirm_form_plan(await request.form(), s, run, settings)
+        if not final:
+            return page(request, "_cart_totals.html", settings=settings,
+                        notes=notes + ["Nothing to add: tick at least one item."], **totals_ctx(final, settings))
+        notes += cartstep.save_plan(s, run_id, final)
+        q = ("?" + urlencode({"notes": "\n".join(notes)})) if notes else ""
+        return HTMLResponse("", headers={"HX-Redirect": f"/runs/{run_id}/carts{q}"})
+
+    @app.get("/runs/{run_id}/carts", response_class=HTMLResponse)
+    def cart_results(request: Request, run_id: int, notes: str = "", s: Session = Depends(db)):
+        settings = load_settings(config_path)
+        run = get_run_or_404(s, run_id)
+        events = read_log(data_dir / "logs" / f"run-{run_id}.jsonl")
+        views = cartstep.results_view(s, run, settings, sel, events)
+        return page(request, "cart_results.html", run=run, views=views, active_step=launcher.carts_active(),
+                    failure=launcher.carts_failure(), notes=[n for n in notes.split("\n") if n][:20],
+                    has_plan=bool(cartstep.plan_rows(s, run_id)))
+
+    @app.get("/runs/{run_id}/carts/status", response_class=HTMLResponse)
+    def cart_status(run_id: int):
+        if launcher.carts_active():
+            return HTMLResponse('<div class="note">Adding items: Edge is open on this computer; leave it alone '
+                                'until this finishes.</div>')
+        return HTMLResponse("", headers={"HX-Refresh": "true"})
+
+    @app.post("/runs/{run_id}/carts/mark-added")
+    def cart_mark_added(run_id: int, store: str = Form(...), expect: str = Form(""), s: Session = Depends(db)):
+        """The user opened the cart-add URL in their own browser: mark those lines added."""
+        get_run_or_404(s, run_id)
+        if store not in ("amazon", "walmart"):
+            raise HTTPException(400, "store must be amazon or walmart")
+        pend = cartstep.pending(s, run_id)
+        url = cartstep.cart_urls(pend, sel)[store]
+        if not pend[store] or cartstep.pending_key(pend[store]) != expect:
+            return RedirectResponse(f"/runs/{run_id}/carts?" + urlencode(
+                {"notes": "The plan changed since that page was shown; nothing was marked. Check the URL below."}),
+                status_code=303)
+        n = cartstep.mark_added(s, run_id, [(p.option_id, p.qty) for p in pend[store]])
+        from arbiter.runlog import RunLog
+        RunLog(data_dir / "logs" / f"run-{run_id}.jsonl").event(
+            "cart_marked_added", store=store, url=url, lines=[[p.option_id, p.qty] for p in pend[store]])
+        return RedirectResponse(f"/runs/{run_id}/carts?" + urlencode(
+            {"notes": f"Marked {n} {store.title()} line(s) as added."}), status_code=303)
 
     # ---- Runs ---------------------------------------------------------------------
 
@@ -301,7 +421,7 @@ def create_app(
         values = {"amazon_listing": asin, "walmart_listing": wid, "amazon_qty": 1, "walmart_qty": 1}
         if manual or not asin:
             return page(request, "_item_confirm.html", values=values, fetched=None, errors=[])
-        if launcher.run_active() or current_run(s) is not None:
+        if launcher.busy() or current_run(s) is not None:
             return page(request, "_fetch_error.html", error="A run is using the browser right now; fetch when it finishes, "
                                                            "or enter the details by hand.", asin=asin, wid=wid)
         job = launcher.start_fetch(asin, wid)

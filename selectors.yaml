@@ -44,6 +44,9 @@ amazon:
     - "[id^='couponText']"
     - "#vpcButton"
     - ".couponLabelText"
+  # Coupon text that marks a Subscribe & Save-only coupon (2026-12-08: "10% off applied at checkout
+  # to first order"; its Terms popup says "Save 10% on your Subscribe & Save subscription").
+  sns_only_coupon_text: ["first order"]
   availability: ["#availability", "#outOfStock"]
   unavailable_text: ["currently unavailable", "out of stock", "not available", "temporarily unavailable"]
   sold_by:
@@ -70,6 +73,35 @@ amazon:
     captcha_selector: ["form[action*='/checkpoint/']", "#checkpointForm"]
     signin_url: ["/ap/signin"]
     signin_text: []
+  # ---- cart step (Phase 4) ----
+  # One URL for the whole cart: ?AssociateTag=YOUR_TAG&ASIN.1=<asin>&Quantity.1=<n>&ASIN.2=...
+  # Without AssociateTag it adds nothing (2026-12-08); YOUR_TAG is a placeholder that credits
+  # nobody. The URL shows a confirmation page; its add button is clicked once.
+  cart_add_url: "https://www.amazon.com/gp/aws/cart/add.html"
+  cart_add_params: {AssociateTag: "YOUR_TAG"}
+  cart_add_confirm:
+    # 2026-12-08: the yellow "Add To Cart" submit in a form posting to /associates/addtocart
+    - "form#activeCartViewForm input[type='submit']"
+    - "form[action*='addtocart'] input[type='submit']"
+    - "input[name='add']"
+    - "form[action*='cart/add'] input[type='submit']"
+    - "form[action*='cart/add'] button[type='submit']"
+    - "form[action*='cart/add'] input[type='image']"
+  cart_url: "https://www.amazon.com/gp/cart/view.html"
+  # A line counts as added only when the page after the add shows it as an active cart item
+  # (the cart page marks them data-itemtype="active"; saved-for-later items differ).
+  cart_item: ["[data-asin='{asin}'][data-itemtype='active']"]
+  cart_subtotal:
+    - "#sc-subtotal-amount-buybox .sc-price"   # 2026-12-08: "Subtotal (1 item): $0.93" on the cart page
+    - "#sc-subtotal-amount-activecart .a-offscreen"
+  # The confirmation page names items it will not add ("These items are currently unavailable:").
+  cart_add_unavailable_text: "currently unavailable"
+  # Coupon clip control on the product page (clicked once when not already clipped; unverified).
+  coupon_clip:
+    - "#vpcButton input[type='checkbox']"
+    - "[id^='couponText'] input[type='checkbox']"
+    - "#couponBadgeRegularVpc input[type='checkbox']"
+    - "label[id^='couponText']"
 
 walmart:
   home_url: "https://www.walmart.com/"
@@ -98,3 +130,12 @@ walmart:
     captcha_text: ["robot or human", "press & hold", "press and hold", "activate and hold the button"]
     signin_url: ["/account/login"]
     signin_text: []
+  # ---- cart step (Phase 4) ----
+  # One URL for every Walmart item: ?items=<id>,<id>_<qty> (no suffix = 1). Adds blindly:
+  # opening it twice doubles every item.
+  cart_add_url: "https://www.walmart.com/sc/cart/addToCart"
+  cart_url: "https://www.walmart.com/cart"
+  # 2026-12-08, automated browser: a dialog "Unable to add to Cart / Sorry! We're having a
+  # technical issue." Nothing is marked added when the page shows any of these.
+  cart_add_failed_text: ["unable to add to cart", "having a technical issue"]
+  cart_subtotal: ["[data-testid='subtotal-value']", "[data-automation-id='cart-subtotal'] span", "[data-testid='order-summary-subtotal']"]

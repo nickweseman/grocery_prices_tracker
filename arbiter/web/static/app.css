@@ -63,3 +63,8 @@ dl.kv dd { margin: 0; }
 .fetched { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: .8rem 0; }
 code { font-size: .85rem; }
 .tip { color: var(--good); margin-top: .15rem; }
+.bad { color: var(--bad); }
+.url { word-break: break-all; }
+h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
+.htmx-indicator { display: none; }
+.htmx-request.htmx-indicator, .htmx-request .htmx-indicator { display: inline; }

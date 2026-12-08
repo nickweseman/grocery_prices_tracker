@@ -114,8 +114,10 @@ def run_savings(session: Session, run: Run, settings: Settings) -> RunSavings:
     for p in plans:
         a_opt = session.get(Option, p.option_id)
         w_opt = a_opt.product.preferred("walmart")
+        # What the app put in the cart (a raised quantity not yet added does not count).
+        qty = p.added_qty or p.qty
         out.items.append(item_saving(a_opt, obs.get(a_opt.id), w_opt, obs.get(w_opt.id) if w_opt else None,
-                                     p.qty, settings))
+                                     qty, settings))
     return out
 
 

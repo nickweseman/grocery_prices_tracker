@@ -45,6 +45,7 @@ class AmazonOffer:
     sns_price: Decimal | None = None
     coupon: Coupon | None = None
     coupon_applies_to_sns: bool = False
+    coupon_applies_to_cart: bool = True  # False: a Subscribe & Save-only coupon
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,8 @@ def amazon_net(offer: AmazonOffer) -> NetPrice | None:
         return None
     options: list[NetPrice] = []
     if offer.list_price is not None:
-        options.append(NetPrice(floor_zero(apply_coupon(offer.list_price, offer.coupon)), "cart"))
+        c = offer.coupon if offer.coupon_applies_to_cart else None
+        options.append(NetPrice(floor_zero(apply_coupon(offer.list_price, c)), "cart"))
     if offer.sns_price is not None:
         c = offer.coupon if offer.coupon_applies_to_sns else None
         options.append(NetPrice(floor_zero(apply_coupon(offer.sns_price, c)), "sns"))

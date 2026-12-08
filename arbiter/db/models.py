@@ -103,6 +103,9 @@ class Observation(Base):
     coupon_value: Mapped[Decimal | None] = mapped_column(DecimalText)  # pct as fraction: 0.15 = 15%
     # Amazon only: the page says the coupon also applies to the Subscribe & Save price.
     coupon_applies_to_sns: Mapped[bool | None] = mapped_column(Boolean)
+    # Amazon only: False for a Subscribe & Save-only coupon ("applied at checkout to first order");
+    # empty or True: the coupon lowers the cart price.
+    coupon_applies_to_cart: Mapped[bool | None] = mapped_column(Boolean)
     walmart_cash: Mapped[Decimal | None] = mapped_column(DecimalText)
     sold_by: Mapped[str | None] = mapped_column(String)
     raw_size_text: Mapped[str | None] = mapped_column(String)
@@ -142,6 +145,8 @@ class CartPlan(Base):
     store: Mapped[str] = mapped_column(String, nullable=False)  # copied from the option
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
     source: Mapped[str] = mapped_column(String, nullable=False)  # approved | filler
+    # How much of qty the app has put in the cart; a second add sends only qty - added_qty.
+    added_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     added_ok: Mapped[bool | None] = mapped_column(Boolean)
     added_at: Mapped[datetime | None] = mapped_column(DateTime)
     error: Mapped[str | None] = mapped_column(Text)

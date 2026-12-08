@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arbiter.config import Settings
-from arbiter.db.models import Evaluation, IgnoredWarning, Observation, Option, Product, Run
+from arbiter.db.models import CartPlan, Evaluation, IgnoredWarning, Observation, Option, Product, Run
 from arbiter.evaluate import FINISHED, amazon_cart_offer, amazon_offer, cart_unit, walmart_offer
 from arbiter.pricing.history import is_all_time_low
 from arbiter.pricing.net import amazon_net, walmart_net
@@ -98,6 +98,8 @@ class Row:
     choices: list[Choice] = field(default_factory=list)
     chosen: int | None = None  # option id selected by default (the preferred winner)
     tips: list[SizeTip] = field(default_factory=list)
+    planned: bool = False  # in the run's saved cart plan
+    added_qty: int = 0  # already put in the cart by the app
 
     @property
     def sns(self) -> bool:
@@ -146,6 +148,7 @@ class Review:
     unavailable: list[Row]
     attention: list[Attention]
     ignored: int = 0  # notes hidden because the user ignored them
+    has_plan: bool = False  # the run has a saved cart plan
 
 
 def latest_run(session: Session) -> Run | None:
@@ -189,10 +192,13 @@ def amazon_cell(item: Product, option: Option | None, obs: Observation | None, u
     c.net = net.amount if net else None
     c.cart_price = cart.amount if cart else None
     if obs is not None and obs.available:
-        if obs.coupon_type == "pct":
-            c.notes.append(f"{(obs.coupon_value * 100).normalize():f}% coupon" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
-        elif obs.coupon_type == "amount":
-            c.notes.append(f"${obs.coupon_value:.2f} coupon" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
+        if obs.coupon_type in ("pct", "amount"):
+            amt = (f"{(obs.coupon_value * 100).normalize():f}%" if obs.coupon_type == "pct"
+                   else f"${obs.coupon_value:.2f}")
+            if obs.coupon_applies_to_cart is False:
+                c.notes.append(f"{amt} S&S coupon (first subscription order only)")
+            else:
+                c.notes.append(f"{amt} coupon" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
         if obs.sns_price is not None:
             c.notes.append(f"S&S ${obs.sns_price:.2f}")
         if net and net.channel == "sns":
@@ -352,6 +358,15 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
                     else:
                         attention.append(Attention(item, opt, msg))
 
+    # A saved cart plan (Phase 4) replaces the default ticks, sizes and quantities.
+    plan = {opt.product_id: cp for cp, opt in session.execute(
+        select(CartPlan, Option).join(Option, Option.id == CartPlan.option_id).where(CartPlan.run_id == run.id))}
+    for row in rows:
+        cp = plan.get(row.item.id)
+        row.approve = cp is not None if plan else row.approve
+        if cp is not None:
+            row.planned, row.chosen, row.qty, row.added_qty = True, cp.option_id, cp.qty, cp.added_qty
+
     rows.sort(key=lambda r: r.sort_key)
     return Review(
         run=run,
@@ -365,6 +380,7 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
         unavailable=[r for r in rows if r.winner is None],
         attention=attention,
         ignored=hidden,
+        has_plan=bool(plan),
     )
 
 

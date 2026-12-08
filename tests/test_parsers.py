@@ -54,6 +54,14 @@ def test_amazon_sns_and_coupon_on_sns(load):
     assert location_text(page, SEL["amazon"]) == "Houston 77001"
 
 
+def test_amazon_first_order_coupon_is_sns_only(load):
+    """Live 2026-12-08 (WHEAT THINS): "10% off applied at checkout to first order" is a Subscribe &
+    Save coupon (its Terms popup says so): it must not lower the cart price."""
+    o = parse_amazon(load(SYN / "amazon_sns_first_order_coupon.html"), SEL["amazon"])
+    assert (o.list_price, o.sns_price, o.coupon_type, o.coupon_value) == (D("5.98"), D("5.68"), "pct", D("0.1"))
+    assert (o.coupon_applies_to_cart, o.coupon_applies_to_sns) == (False, True)
+
+
 def test_amazon_amount_coupon_no_sns(load):
     o = parse_amazon(load(SYN / "amazon_basic_amount_coupon.html"), SEL["amazon"])
     assert (o.list_price, o.sns_price, o.coupon_type, o.coupon_value) == (D("1024.50"), None, "amount", D("1.50"))

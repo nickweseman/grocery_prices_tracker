@@ -41,6 +41,11 @@ def parse_amazon(page, sel: dict) -> Offer:
         applies_to_sns = sns_coupon is not None
     if coupon_text and "coupon" in coupon_text.lower() and coupon is None:
         warnings.append(f"coupon text not understood: {coupon_text[:80]!r}")
+    applies_to_cart = None
+    if coupon and any(p in (coupon_text or "").lower() for p in sel.get("sns_only_coupon_text", [])):
+        # e.g. "Coupon: 10% off applied at checkout to first order": its Terms say it is for a
+        # Subscribe & Save subscription (approved 2026-12-08): S&S price only, never the cart.
+        applies_to_cart, applies_to_sns = False, True
 
     avail_text = (first_text(page, sel["availability"]) or "").lower()
     unavailable = any(p in avail_text for p in sel["unavailable_text"])
@@ -61,6 +66,7 @@ def parse_amazon(page, sel: dict) -> Offer:
         coupon_type=coupon[0] if coupon else None,
         coupon_value=coupon[1] if coupon else None,
         coupon_applies_to_sns=applies_to_sns,
+        coupon_applies_to_cart=applies_to_cart,
         sold_by=sold_by,
         raw_size_text=size_text,
         title=title,

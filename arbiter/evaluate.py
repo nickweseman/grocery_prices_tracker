@@ -40,13 +40,14 @@ def _coupon(obs: Observation) -> Coupon | None:
 def amazon_offer(obs: Observation | None) -> AmazonOffer:
     if obs is None or not obs.available:
         return AmazonOffer(False)
-    return AmazonOffer(True, obs.list_price, obs.sns_price, _coupon(obs), bool(obs.coupon_applies_to_sns))
+    return AmazonOffer(True, obs.list_price, obs.sns_price, _coupon(obs), bool(obs.coupon_applies_to_sns),
+                       obs.coupon_applies_to_cart is not False)
 
 
 def amazon_cart_offer(obs: Observation | None) -> AmazonOffer:
     """The one-time (cart) purchase only, ignoring Subscribe & Save."""
     o = amazon_offer(obs)
-    return AmazonOffer(o.available, o.list_price, None, o.coupon, False)
+    return AmazonOffer(o.available, o.list_price, None, o.coupon, False, o.coupon_applies_to_cart)
 
 
 def walmart_offer(obs: Observation | None) -> WalmartOffer:

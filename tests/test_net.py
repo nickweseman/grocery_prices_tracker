@@ -86,3 +86,13 @@ def test_walmart_never_below_zero():
 def test_walmart_unavailable():
     assert walmart_net(WalmartOffer(False, D("2.00"))) is None
     assert walmart_net(WalmartOffer(True, None)) is None
+
+
+def test_sns_only_coupon_never_lowers_the_cart_price():
+    # WHEAT THINS 2026-12-08: $5.98 one-time, $5.68 S&S, 10% off the first S&S order only.
+    offer = AmazonOffer(True, D("5.98"), D("5.68"), Coupon("pct", D("0.10")), coupon_applies_to_sns=True,
+                        coupon_applies_to_cart=False)
+    n = amazon_net(offer)
+    assert (n.amount, n.channel) == (D("5.112"), "sns")
+    cart_only = AmazonOffer(True, D("5.98"), None, Coupon("pct", D("0.10")), coupon_applies_to_cart=False)
+    assert amazon_net(cart_only).amount == D("5.98")

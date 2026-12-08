@@ -1,0 +1,30 @@
+{# The final plan with the ticked moves and extras: totals, shortfalls and the dry-run URLs. #}
+{% for n in notes %}<p class="note {{ 'bad' if 'using the browser' in n or 'Nothing to add' in n else 'warn small' }}">{{ n }}</p>{% endfor %}
+<table style="width:auto">
+  <thead><tr><th>Store</th><th class="num">Subtotal</th><th class="num">Minimum</th><th class="num">Lines</th></tr></thead>
+  <tbody>{% for store in ['amazon', 'walmart'] %}
+    {% set n = final|selectattr('store', 'equalto', store)|list|length %}
+    <tr><td>{{ store|title }}</td><td class="num">{{ sub[store]|money }}</td><td class="num">{{ settings.minimums[store]|money }}</td>
+      <td class="num">{{ n }}</td></tr>{% endfor %}</tbody>
+</table>
+{% for m in short %}<p class="note warn">{{ m }}</p>{% endfor %}
+
+<details>
+  <summary>Final plan ({{ final|length }} line{{ 's' if final|length != 1 }})</summary>
+  <table>
+    <thead><tr><th>Store</th><th>Item</th><th>Listing</th><th class="num">Qty</th><th class="num">Cost</th><th></th></tr></thead>
+    <tbody>{% for l in final %}
+      <tr><td>{{ l.store|title }}</td><td>{{ l.item.name }}</td><td>{{ l.pick.label }}</td><td class="num">{{ l.qty }}</td>
+        <td class="num">{{ l.cost|money }}</td>
+        <td class="small muted">{% if l.added_qty %}{{ l.added_qty }} already in the cart{% elif l.source == 'filler' %}filler{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</details>
+
+<p class="small"><b>Dry run</b>: what Add to carts would do for the lines not in a cart yet. Nothing is opened until you click it.</p>
+<dl class="kv small">
+  <dt>Walmart</dt>
+  <dd>{% if urls.walmart %}one page: <code class="url">{{ urls.walmart }}</code>{% else %}<span class="muted">nothing to add</span>{% endif %}</dd>
+  <dt>Amazon</dt>
+  <dd>{% if urls.amazon %}{% if pend.amazon|length %}coupon pages to clip first if any, then {% endif %}one page: <code class="url">{{ urls.amazon }}</code>{% else %}<span class="muted">nothing to add</span>{% endif %}</dd>
+</dl>

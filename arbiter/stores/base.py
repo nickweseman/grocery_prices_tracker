@@ -41,6 +41,7 @@ class Offer:
     coupon_type: Literal["pct", "amount"] | None = None
     coupon_value: Decimal | None = None  # pct as a fraction: 0.15 = 15%
     coupon_applies_to_sns: bool | None = None
+    coupon_applies_to_cart: bool | None = None  # False: Subscribe & Save-only coupon
     walmart_cash: Decimal | None = None
     sold_by: str | None = None
     raw_size_text: str | None = None

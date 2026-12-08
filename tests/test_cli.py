@@ -61,3 +61,32 @@ def test_cli_add_one_store_only(db_path):
     assert "44390964" in out and "Sweet potato" in out
     r = invoke(db_path, "items", "add", "--name", "X", "--walmart", "1", "--unit", "oz")
     assert r.exit_code == 1 and "--walmart-size is required" in r.output
+
+
+def test_cli_carts_dry_run(db_path, tmp_path, settings):
+    from arbiter.carts import plan_from_form, run_items, save_plan
+    from arbiter.db import open_session
+    from arbiter.evaluate import evaluate_runs
+    from tests.conftest import D, add_pair, opt
+    from tests.test_evaluate import make_run, obs
+
+    r = invoke(db_path, "carts", "--run", "1", "--data-dir", str(tmp_path))
+    assert r.exit_code == 1 and "no run with id 1" in r.output
+    with open_session(db_path) as s:
+        bread = add_pair(s, name="Bread", amazon_asin="B00EXAMPL2", walmart_item_id="222", amazon_size=D(20),
+                         walmart_size=D(20))
+        run = make_run(s)
+        obs(s, run, bread, "amazon", "4.00")
+        obs(s, run, bread, "walmart", "3.00")
+        evaluate_runs(s, settings)
+        r = invoke(db_path, "carts", "--run", str(run.id), "--data-dir", str(tmp_path))
+        assert r.exit_code == 1 and "no saved plan" in r.output
+        lines, _ = plan_from_form(run_items(s, run, settings), {bread.id}, {bread.id: str(opt(bread, "walmart").id)},
+                                  {bread.id: "2"}, {})
+        save_plan(s, run.id, lines)
+    for args in (["--dry-run"], []):  # the default adds nothing either (decided 2026-12-08)
+        r = invoke(db_path, "carts", "--run", "1", *args, "--data-dir", str(tmp_path))
+        assert r.exit_code == 0, r.output
+        assert "URL: https://www.walmart.com/sc/cart/addToCart?items=222_2" in r.output
+        assert "Nothing was added" in r.output and "Opening Edge" not in r.output
+    assert (tmp_path / "logs" / "run-1.jsonl").exists()
