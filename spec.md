@@ -94,7 +94,7 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 - One store at a time, one tab, Walmart first (its bot check is the strictest, so it gets the freshest session), then Amazon; Amazon items in random order each run.
 - Random wait of 6–15 seconds between product pages, with a 30–90 second pause after every 8–12 pages.
 - Scroll the page a little and wait for the price block before reading it.
-- Hard cap per run: 60 product pages per store (about 40 items plus retries). Typical run length: 10–15 minutes (Amazon product pages; Walmart is one list page).
+- Hard cap per run: 200 product pages per store (raised from 60 on 2026-12-07, approved: 65 items plus retries hit 60). It is a safety ceiling, not a target. Typical run length: about 20 minutes for 65 Amazon product pages; Walmart is one list page or an uploaded list file.
 
 **Reading prices**
 
@@ -364,7 +364,7 @@ browser:
   page_delay_sec: [6, 15]
   burst_pause_sec: [30, 90]
   burst_every_pages: [8, 12]
-  max_pages_per_store: 60
+  max_pages_per_store: 200
 
 schedule:
   daily_at: "06:00"

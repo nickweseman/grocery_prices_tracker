@@ -101,7 +101,7 @@ class Browser(_Section):
     page_delay_sec: list[float] = [6, 15]
     burst_pause_sec: list[float] = [30, 90]
     burst_every_pages: list[int] = [8, 12]
-    max_pages_per_store: int = Field(60, ge=1)
+    max_pages_per_store: int = Field(200, ge=1)
 
     _ranges = field_validator("page_delay_sec", "burst_pause_sec", "burst_every_pages")(
         _range_validator

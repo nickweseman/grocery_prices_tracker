@@ -101,6 +101,9 @@ def create_app(
         return await call_next(request)
 
     templates = Jinja2Templates(directory=str(HERE / "templates"))
+    # Load each template once, like the code: a server left running across an update then keeps
+    # showing the old pages instead of mixing new templates with old code (which crashes).
+    templates.env.auto_reload = False
     templates.env.filters.update(money=money, cents=cents, pct=pct, when=when, num=num)
     templates.env.globals.update(UNIT_LABEL=UNIT_LABEL, CROSS_LABEL=CROSS_LABEL, HIST_LABEL=HIST_LABEL)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")

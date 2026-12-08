@@ -28,7 +28,7 @@ browser:
   page_delay_sec: [6, 15]
   burst_pause_sec: [30, 90]
   burst_every_pages: [8, 12]
-  max_pages_per_store: 60
+  max_pages_per_store: 200
 
 schedule:
   daily_at: "06:00"
