@@ -197,9 +197,13 @@
 
     const downloadLink = document.createElement("a");
     downloadLink.href = fileUrl;
-    downloadLink.download = `Walmart-List-${new Date()
-      .toISOString()
-      .slice(0, 10)}.tsv`;
+    // Local date and time, e.g. Walmart-List-2026-12-07_18-32-05.tsv (no colons: Windows forbids them).
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp =
+      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
+      `_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+    downloadLink.download = `Walmart-List-${stamp}.tsv`;
 
     document.body.appendChild(downloadLink);
     downloadLink.click();

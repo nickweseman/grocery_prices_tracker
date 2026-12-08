@@ -56,6 +56,7 @@ def test_old_file_and_bad_lines_are_warned():
     joined = " | ".join(r.warnings)
     assert "more than once" in joined and "without a Walmart ID" in joined and "dated 2026-12-05" in joined
     assert file_date("Walmart-List-2026-12-07.tsv") == TODAY and file_date("list.tsv") is None
+    assert file_date("Walmart-List-2026-12-07_18-32-05.tsv") == TODAY
 
 
 @pytest.mark.parametrize("text", ["", "Name\tPrice\nMilk\t$4\n", HEADER])

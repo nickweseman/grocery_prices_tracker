@@ -124,7 +124,8 @@ def parse_walmart_list_file(text: str, filename: str | None = None, today: date 
                              f"(line {', '.join(map(str, bad[:5]))}{'…' if len(bad) > 5 else ''})")
     read.line_item_count = len(read.offers)
     d = file_date(filename)
-    # The bookmarklet names the file with the UTC date, which is already tomorrow on a US evening.
+    # The bookmarklet now names the file with the local date and time; older exports used the
+    # UTC date, which is already tomorrow on a US evening, so accept that date too.
     current = {today} if today else {date.today(), datetime.now(timezone.utc).date()}
     if d and d not in current:
         read.warnings.append(f"Walmart prices come from a list file dated {d.isoformat()}, not today")
