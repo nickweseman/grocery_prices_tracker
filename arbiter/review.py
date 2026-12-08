@@ -254,7 +254,8 @@ def _previous_obs(session: Session, run: Run, option_id: int) -> Observation | N
     ).first()
 
 
-def _all_past_units(session: Session, run: Run, product_id: int) -> list[Decimal]:
+def all_past_units(session: Session, run: Run, product_id: int) -> list[Decimal]:
+    """Every unit price recorded for the item's preferred options at either store before `run`."""
     rows = session.execute(
         select(Evaluation.amazon_effective_unit, Evaluation.walmart_effective_unit)
         .join(Run, Run.id == Evaluation.run_id)
@@ -314,7 +315,7 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
             item=item, amazon=a, walmart=w, winner=winner, channel=ev.winner_channel if ev else None,
             edge=ev.edge_pct if ev else None, cross_tier=ev.cross_tier if ev else None,
             hist_tier=ev.hist_tier if ev else None, hist_n=ev.hist_n if ev else None,
-            all_time_low=winner_unit is not None and is_all_time_low(winner_unit, _all_past_units(session, run, pid)),
+            all_time_low=winner_unit is not None and is_all_time_low(winner_unit, all_past_units(session, run, pid)),
             approve=False, qty=winner_opt.qty if winner_opt else 1, choices=choices,
             chosen=winner_opt.id if winner_opt else None,
         )

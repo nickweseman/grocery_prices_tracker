@@ -46,10 +46,10 @@ product_id,name,category,active,size_unit,suggest_larger_threshold,suggest_small
 23,Green Seedless Grapes,Produce,true,oz,,,,45,walmart,44390943,36,1,preferred,true,2026-12-07 21:02:51
 24,Red Seedless Grapes,Produce,true,oz,,,,46,amazon,B09MDSWXRW,48,1,preferred,true,2026-12-07 21:03:39
 24,Red Seedless Grapes,Produce,true,oz,,,,47,walmart,47770140,36,1,preferred,true,2026-12-07 21:03:39
-26,"Banana, 5 Bunch",Produce,true,count,,,,48,amazon,B07ZLFPXHC,5,1,preferred,true,2026-12-07 21:10:41
-26,"Banana, 5 Bunch",Produce,true,count,,,,49,walmart,44390948,1,1,preferred,true,2026-12-07 21:10:41
+26,"Banana, 5 Bunch",Produce,true,count,,,,48,amazon,B07ZLFPXHC,5,3,preferred,true,2026-12-07 21:10:41
+26,"Banana, 5 Bunch",Produce,true,count,,,,49,walmart,44390948,1,15,preferred,true,2026-12-07 21:10:41
 28,Sweet Potatoes,Produce,true,oz,,,,50,amazon,B079M54HW4,48,1,other,true,2026-12-07 21:12:45
-28,Sweet Potatoes,Produce,true,oz,,,,51,walmart,44390964,17.27,1,preferred,true,2026-12-07 21:14:38
+28,Sweet Potatoes,Produce,true,oz,,,,51,walmart,44390964,17.27,5,preferred,true,2026-12-07 21:14:38
 28,Sweet Potatoes,Produce,true,oz,,,,52,walmart,132720824,48,1,other,true,2026-12-07 21:12:45
 29,Baby Carrots,Produce,true,oz,,,,53,amazon,B07XW1MJD8,16,1,preferred,true,2026-12-07 21:15:45
 29,Baby Carrots,Produce,true,oz,,,,54,amazon,B07XW1681L,32,1,other,true,2026-12-07 21:16:25

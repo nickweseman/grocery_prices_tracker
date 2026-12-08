@@ -33,7 +33,8 @@
         <dt>Edge</dt><dd>{% if ev.winner and ev.edge_pct is none %}only option{% else %}{{ ev.edge_pct|pct }}{% endif %}</dd>
         <dt>Cross-store</dt><dd>{% if ev.cross_tier %}<span class="badge b-{{ ev.cross_tier }}">{{ CROSS_LABEL[ev.cross_tier] }}</span>{% else %}–{% endif %}</dd>
         <dt>History</dt><dd>{% if ev.hist_tier == 'building' %}<span class="badge b-building">Building history, {{ ev.hist_n }}/{{ settings.history.min_obs }}</span>
-          {% elif ev.hist_tier %}<span class="badge b-{{ ev.hist_tier }}">{{ HIST_LABEL[ev.hist_tier] }}</span> <span class="small muted">({{ ev.hist_percentile|pct(0) }} of past prices were higher)</span>{% else %}–{% endif %}</dd>
+          {% elif ev.hist_tier %}<span class="badge b-{{ ev.hist_tier }}">{{ HIST_LABEL[ev.hist_tier] }}</span> <span class="small muted">({{ ev.hist_percentile|pct(0) }} of past prices were higher)</span>{% else %}–{% endif %}
+          {% if all_time_low %}<span class="badge b-low">All-time low</span>{% endif %}</dd>
         {% if ev.suggest_larger_pct is not none %}<dt>Larger size</dt><dd>{{ ev.suggest_larger_pct|pct(0) }} cheaper per {{ u }}</dd>{% endif %}
         {% if ev.suggest_smaller_pct is not none %}<dt>Smaller size</dt><dd>{{ ev.suggest_smaller_pct|pct(0) }} cheaper per {{ u }}</dd>{% endif %}
       </dl>

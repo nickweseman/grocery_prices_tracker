@@ -156,3 +156,16 @@ def test_sparkline_geometry():
     assert 'cy="11.0"' in flat  # a flat series runs through the middle
     assert "<polyline" not in sparkline_svg([(t, D("2"))], "ct")  # one point: just the dot
     assert sparkline_svg([], "oz") == ""
+
+
+def test_item_page_shows_all_time_low(client, s, settings):  # noqa: F811
+    item = milk(s)
+    for day, price in enumerate(["4.00", "4.20"]):
+        run = make_run(s, day=day)
+        obs(s, run, item, "amazon", price)
+    evaluate_runs(s, settings)
+    assert "All-time low" not in client.get(f"/items/{item.id}").text  # 4.20 is above the past 4.00
+    run = make_run(s, day=2)
+    obs(s, run, item, "amazon", "3.80")
+    evaluate_runs(s, settings)
+    assert "All-time low" in client.get(f"/items/{item.id}").text

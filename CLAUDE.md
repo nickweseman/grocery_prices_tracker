@@ -16,6 +16,7 @@ The spec is SPEC.md; build one phase at a time. Phase 6 is built and waiting for
 - Settings page `/settings` (`arbiter/settings_file.py`): every field, Pydantic validation, "Reset to default" fills the default in the form; saving writes only changed values with ruamel.yaml (keeps comments, `null` and CRLF) and offers "Re-evaluate all runs" for cashback, tiers, history and sizes changes. `web.host` is now limited to 127.0.0.1/localhost.
 - Debug cleanup: `arbiter/cleanup.py`; run-id folders under `data/debug` older than 14 days are deleted at the start of each run and by `arbiter clean-debug [--dry-run]`. `data/debug/capture` and `list1` are left alone.
 - Node is not installed, so the dataviz palette validator was not run; the two colors are the skill's pre-validated pair.
+- Review after Phase 6 (2026-12-08): added the All-time low badge to the item page, refreshed `catalog/items.csv`, removed the PyCharm `main.py`, added README.md.
 
 ## Working rules
 - Ask before deviating from SPEC.md; record approved deviations in SPEC.md.
@@ -29,7 +30,7 @@ The spec is SPEC.md; build one phase at a time. Phase 6 is built and waiting for
 
 ## Environment
 - Windows 11, Python 3.12 in `.venv`, pip (no uv): `.venv/Scripts/python -m pip install -r requirements.txt`
-- Tests: `.venv/Scripts/python -m pytest -q` (354 pass; parser tests load saved pages in headless Edge with JS and network off).
+- Tests: `.venv/Scripts/python -m pytest -q` (355 pass; parser tests load saved pages in headless Edge with JS and network off).
 - CLI: `.venv/Scripts/arbiter ...`; database migrations: `arbiter db upgrade`. In the `!` prompt use forward slashes (Git Bash drops backslashes).
 - Writing Python through a bash heredoc mangles regex escapes like `\b` into control characters; write scripts with the Write tool, or check with `grep -c $'\b'`.
 - Git: branch `master`, remote `origin` on GitHub.

@@ -26,11 +26,12 @@ from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, Setti
 from arbiter.db import make_engine, upgrade
 from arbiter.db.models import Evaluation, IgnoredWarning, Observation, Option, Product, Run
 from arbiter import settings_file as sf
-from arbiter.evaluate import evaluate_runs, thresholds
+from arbiter.evaluate import evaluate_runs, thresholds, winner_unit_of
+from arbiter.pricing.history import is_all_time_low
 from arbiter.fetchitem import FetchResult
 from arbiter.filler import apply_choices, plan_filler, subtotals
 from arbiter.review import (
-    CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, ignored_keys, latest_run, local,
+    CROSS_LABEL, HIST_LABEL, UNIT_LABEL, all_past_units, build_review, current_run, fmt_duration, ignored_keys, latest_run, local,
     product_url, read_log, run_progress, warnings_of,
 )
 from arbiter.savings import run_savings, run_totals, savings_history
@@ -580,8 +581,11 @@ def create_app(
             .where(Option.product_id == item_id).order_by(IgnoredWarning.created_at)
         ).all()
         settings = load_settings(config_path)
+        all_time_low = False
+        if latest is not None and (u := winner_unit_of(latest[0])) is not None:
+            all_time_low = is_all_time_low(u, all_past_units(s, latest[1], item_id))
         return page(request, "item_detail.html", item=item, observations=observations, latest=latest,
-                    chart=item_chart_data(s, item),
+                    chart=item_chart_data(s, item), all_time_low=all_time_low,
                     urls={o.id: product_url(sel, o) for o in item.options}, warnings_of=warnings_of,
                     ignored=ignored, settings=settings, thresholds=thresholds(item, settings),
                     option_errors=[e for e in option_errors.split("\n") if e][:5])
