@@ -59,10 +59,11 @@ Backups (approved 2026-12-07): before each run, `arbiter run` copies the databas
 | `observations` | Every price seen, never overwritten | `id`, `run_id`, `item_id`, `store`, `available` (bool), `list_price`, `sns_price`, `coupon_type` (`pct`, `amount`, none), `coupon_value` (`pct` stored as a fraction: 0.15 = 15%), `coupon_applies_to_sns` (bool, Amazon only: the page shows the coupon also applies to the S&S price), `walmart_cash`, `sold_by`, `raw_size_text`, `scraped_at`, `parse_warnings` |
 | `evaluations` | Derived result per item per run | `run_id`, `item_id`, `amazon_effective_unit`, `walmart_effective_unit`, `winner`, `winner_channel` (`cart` or `sns`), `edge_pct`, `cross_tier`, `hist_percentile`, `hist_tier`, `hist_n` |
 | `cart_plans` | What the user approved and where it went | `run_id`, `item_id`, `store`, `qty`, `source` (`approved` or `filler`), `added_ok`, `added_at`, `error` |
+| `ignored_warnings` | "Needs attention" notes the user ignored (added 2026-12-07) | `item_id`, `store`, `message`, `created_at` |
 
 Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. Each item has one `size_unit` for both listings, and the user enters both sizes in that unit when adding the item. Comparisons always use the catalog sizes the user confirmed. When a run reads a size or unit from a page that differs from the catalog, the item is still compared and the difference is listed under "Needs attention" (approved 2026-12-07: product titles often mention both a count and a weight, so excluding such items would drop good comparisons).
 
-`evaluations` is keyed by (`run_id`, `item_id`) and `cart_plans` by (`run_id`, `item_id`, `store`); neither has a separate `id` column. Money, sizes and rates are stored as exact decimals.
+`evaluations` is keyed by (`run_id`, `item_id`), `cart_plans` by (`run_id`, `item_id`, `store`) and `ignored_warnings` by (`item_id`, `store`, `message`); none has a separate `id` column. Money, sizes and rates are stored as exact decimals.
 
 **Adding and editing items**
 
@@ -231,7 +232,8 @@ Every evaluated item appears on one review screen; nothing reaches a cart until 
 
 - Subscribe & Save picks: items where Amazon S&S is the winner, with links, for the user to subscribe by hand. These are never added to the cart.
 - Not available today: items out of stock or blocked at both stores.
-- Needs attention: unit mismatches, failed parses, price changes over 50% since the last run (likely a wrong listing).
+- Needs attention: unit mismatches, failed parses, price changes over 50% since the last run (likely a wrong listing). Out-of-stock items are listed as not available, not here.
+- Ignoring notes (approved 2026-12-07): each Needs attention row has an Ignore checkbox; "Ignore checked" stores the note in `ignored_warnings`, and it never shows again for that item and store, on any run. A note is matched on its exact text, so a different problem (a new page size, another price jump) still shows. An unticked note keeps showing on every run until the item is fixed or the note ignored. The review page counts hidden notes; each item's page lists its ignored notes with "Show again".
 
 **Approval flow**
 
@@ -460,7 +462,7 @@ The biggest risk is that either store blocks or changes its pages; the design li
 | Walmart cart-add URL works for delivery orders | Same as above | Click the add-to-cart control |
 | Whether the $25 and $35 minimums count coupons and Walmart Cash | The filler pass could under- or over-fill | Read the store's own "add $X for free delivery" message from the cart page and use it as the source of truth |
 | Walmart Cash and Walmart coupons show on the Walmart list page | Needed for the net Walmart price | None seen yet on the 5 test items; the list item's `rewards` and `promoDiscount` fields are read and their raw values logged as warnings so the format can be confirmed. Until then, a known gap |
-| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. Measure the block rate once daily runs start (phase 5). If the list page is blocked most mornings, switch Walmart to reading a list page the user saves by hand from a normal browser window (the list parser works on saved pages) |
+| How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs; a 65-item run on 2026-12-07 got an "I am human" checkbox page (form posting to `/checkpoint/validate`) 3 times in 60 pages (one item's retry then loaded normally; another got it on both tries). That page is detected as a block, never clicked, so Amazon stops for the run. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. Measure the block rate once daily runs start (phase 5). If the list page is blocked most mornings, switch Walmart to reading a list page the user saves by hand from a normal browser window (the list parser works on saved pages) |
 | Walmart lists are paginated at 20 items | An automated run reads page 1 only | Confirmed 2026-12-07 (65 items, 4 pages). The run warns when items are missing; the Walmart List upload covers every page |
 | How long signed-in sessions last | Determines how often `arbiter login` is needed | Toast reminder when a session expires |
 

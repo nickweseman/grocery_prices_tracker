@@ -60,11 +60,14 @@ amazon:
     - ".po-item_weight .po-break-word"
     - ".po-unit_count .po-break-word"
   challenge:
-    captcha_url: ["/errors/validatecaptcha", "/captcha"]
+    captcha_url: ["/errors/validatecaptcha", "/captcha", "/checkpoint/"]
     captcha_text:
       - "enter the characters you see below"
       - "sorry, we just need to make sure you're not a robot"
       - "type the characters you see in this image"
+      # 2026-12-07: "Check the box to continue. I am human" checkbox (form posts to /checkpoint/validate)
+      - "check the box to continue"
+    captcha_selector: ["form[action*='/checkpoint/']", "#checkpointForm"]
     signin_url: ["/ap/signin"]
     signin_text: []
 

@@ -83,6 +83,17 @@ def test_amazon_captcha(load):
 
 # --- Walmart ----------------------------------------------------------------
 
+def test_amazon_checkbox_check_is_a_block(load, tmp_path):
+    with pytest.raises(Blocked):
+        check_page(load(SYN / "amazon_checkpoint.html"), SEL["amazon"])
+    # Found by its form even when its text sits far past where the text scan looks.
+    padded = tmp_path / "deep.html"
+    padded.write_text((SYN / "amazon_checkpoint.html").read_text(encoding="utf-8")
+                      .replace("<p>Amazon Fresh", "<p>" + "filler text " * 5000 + "Amazon Fresh"), encoding="utf-8")
+    with pytest.raises(Blocked):
+        check_page(load(padded), SEL["amazon"])
+
+
 def test_walmart_next_data(load):
     page = load(SYN / "walmart_next_data.html")
     check_page(page, SEL["walmart"])

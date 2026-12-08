@@ -25,7 +25,13 @@ def load_product_page(page, url: str, sel: dict, rng: random.Random) -> None:
 
 def check_page(page, sel: dict) -> None:
     """Raise Blocked or SignedOut. Called before parsing every page."""
-    kind = detect_challenge(page.url, body_text(page)[:20000], sel.get("challenge", {}))
+    patterns = sel.get("challenge", {})
+    # Some checks sit deep in a full-size page (Amazon's "I am human" checkbox appears
+    # ~150k characters into the page text), so look for their form as well as their text.
+    for css in patterns.get("captcha_selector", []):
+        if page.locator(css).count():
+            raise Blocked(f"bot challenge at {page.url} ({css})")
+    kind = detect_challenge(page.url, body_text(page)[:20000], patterns)
     if kind == "captcha":
         raise Blocked(f"bot challenge at {page.url}")
     if kind == "signin_wall":
