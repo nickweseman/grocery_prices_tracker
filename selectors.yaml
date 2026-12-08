@@ -128,6 +128,9 @@ walmart:
   challenge:
     captcha_url: ["/blocked"]
     captcha_text: ["robot or human", "press & hold", "press and hold", "activate and hold the button"]
+    # 2026-12-08: on the list's page 2 the "Robot or human?" dialog was appended at the end of a
+    # 185k-character page, past the text that is searched; the element is found anywhere.
+    captcha_selector: ["#px-captcha"]
     signin_url: ["/account/login"]
     signin_text: []
   # ---- cart step (Phase 4) ----

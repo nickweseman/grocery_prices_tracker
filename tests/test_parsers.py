@@ -126,6 +126,16 @@ def test_walmart_css_fallback(load):
     assert "CSS selector" in o.warnings[0]
 
 
+def test_walmart_press_hold_at_end_of_long_page(load, tmp_path):
+    """Live 2026-12-08 (list page 2): the dialog sat 185k characters into the page text."""
+    f = tmp_path / "late_px.html"
+    f.write_text("<html><body><main>" + "<p>Great Value item listing text</p>" * 6000 + "</main>"
+                 "<div id='px-captcha-wrapper'><h2>Robot or human?</h2><div id='px-captcha'></div></div></body></html>",
+                 encoding="utf-8")
+    with pytest.raises(Blocked):
+        check_page(load(f), SEL["walmart"])
+
+
 def test_walmart_signed_out(load):
     with pytest.raises(SignedOut):
         check_page(load(SYN / "walmart_signed_out.html"), SEL["walmart"])
