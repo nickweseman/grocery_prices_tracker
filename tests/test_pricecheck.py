@@ -7,19 +7,18 @@ from sqlalchemy import select
 
 from arbiter.browser.pacing import Pacer
 from arbiter.config import Browser
-from arbiter.db.models import Observation, Run
-from arbiter.items import ItemIn, add_item
+from arbiter.db.models import Observation, Option, Run
 from arbiter.pricecheck import DebugSaver, check_store, size_warnings, summarize, StoreResult
 from arbiter.runlock import AlreadyRunning, RunLock
 from arbiter.runlog import RunLog
 from arbiter.stores.base import Blocked, Offer, ParseError, SignedOut
-from tests.conftest import D
+from tests.conftest import D, add_pair, opt
 
 FAST = Browser(page_delay_sec=[0, 0], burst_pause_sec=[0, 0])
 
 
 class FakeAdapter:
-    """script: item_id -> list of results (Offer or Exception), consumed per attempt."""
+    """script: item (product) id -> list of results (Offer or Exception), consumed per attempt."""
 
     def __init__(self, store, script):
         self.store = store
@@ -27,9 +26,9 @@ class FakeAdapter:
         self.script = {k: list(v) for k, v in script.items()}
         self.calls = []
 
-    def get_offer(self, item):
-        self.calls.append(item.id)
-        r = self.script[item.id].pop(0)
+    def get_offer(self, option):
+        self.calls.append(option.product_id)
+        r = self.script[option.product_id].pop(0)
         if isinstance(r, Exception):
             raise r
         return r
@@ -43,8 +42,8 @@ def offer(price="3.00", size="16 oz", **kw):
 def items(session):
     out = []
     for i in range(1, 6):
-        out.append(add_item(session, ItemIn(name=f"Item {i}", amazon_asin=f"B00EXAMPL{i}", walmart_item_id=str(i),
-                                            amazon_size=D(16), walmart_size=D(16), size_unit="oz")))
+        out.append(add_pair(session, name=f"Item {i}", amazon_asin=f"B00EXAMPL{i}", walmart_item_id=str(i),
+                            amazon_size=D(16), walmart_size=D(16), size_unit="oz"))
     return out
 
 
@@ -58,11 +57,14 @@ def run_id(session):
 
 def go(session, run_id, adapter, items, cfg=FAST, deadline=float("inf"), clock=lambda: 0.0):
     pacer = Pacer(cfg, random.Random(1), sleep=lambda s: None)
-    return check_store(session, run_id, adapter, items, pacer, RunLog(None), DebugSaver(None), deadline, clock)
+    options = [opt(p, adapter.store) for p in items]
+    return check_store(session, run_id, adapter, options, pacer, RunLog(None), DebugSaver(None), deadline, clock)
 
 
 def obs(session, run_id):
-    return {o.item_id: o for o in session.scalars(select(Observation).where(Observation.run_id == run_id))}
+    """Observations by item (product) id."""
+    return {session.get(Option, o.option_id).product_id: o
+            for o in session.scalars(select(Observation).where(Observation.run_id == run_id))}
 
 
 def warnings_of(o):
@@ -139,13 +141,13 @@ def test_layout_drift_warning(session, run_id, items):
 
 
 def test_size_warnings(items):
-    it = items[0]  # 16 oz both stores
-    assert size_warnings(it, "amazon", "16 oz") == []
-    assert size_warnings(it, "amazon", "1 lb") == []
-    assert "differs from catalog" in size_warnings(it, "amazon", "32 oz")[0]
-    assert "unit fl_oz differs" in size_warnings(it, "walmart", "16 fl oz")[0]
-    assert "not understood" in size_warnings(it, "amazon", "Family size")[0]
-    assert size_warnings(it, "amazon", None) == ["size not shown on page"]
+    a, w = opt(items[0], "amazon"), opt(items[0], "walmart")  # 16 oz both stores
+    assert size_warnings(a, "16 oz") == []
+    assert size_warnings(a, "1 lb") == []
+    assert "differs from catalog" in size_warnings(a, "32 oz")[0]
+    assert "unit fl_oz differs" in size_warnings(w, "16 fl oz")[0]
+    assert "not understood" in size_warnings(a, "Family size")[0]
+    assert size_warnings(a, None) == ["size not shown on page"]
 
 
 def test_size_mismatch_is_recorded(session, run_id, items):

@@ -10,7 +10,8 @@
 
 {% if import_result %}
   {% if import_result.ok %}
-    <p class="note">Imported {{ import_result.added }} new and updated {{ import_result.updated }} item(s).</p>
+    <p class="note">Imported {{ import_result.added }} new and updated {{ import_result.updated }} item(s);
+      {{ import_result.options_added }} listing(s) added, {{ import_result.options_updated }} updated.</p>
   {% else %}
     <div class="note bad"><b>Import failed; nothing was saved.</b><ul>{% for e in import_result.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
   {% endif %}
@@ -28,19 +29,20 @@
 
 {% if items %}
 <table>
-  <thead><tr><th class="num">ID</th><th>Name</th><th>Category</th><th>Amazon ASIN</th><th>Walmart ID</th>
-    <th class="num">Amazon size</th><th class="num">Walmart size</th><th class="num">Qty</th><th>Active</th><th></th></tr></thead>
+  <thead><tr><th class="num">ID</th><th>Name</th><th>Category</th><th>Amazon (preferred)</th><th>Walmart (preferred)</th>
+    <th>Other sizes</th><th>Active</th><th></th></tr></thead>
   <tbody>
   {% for it in items %}
+    {% set u = UNIT_LABEL[it.size_unit] %}
     <tr class="{{ '' if it.active else 'dim' }}">
       <td class="num">{{ it.id }}</td>
       <td><a href="/items/{{ it.id }}">{{ it.name }}</a></td>
       <td>{{ it.category or '' }}</td>
-      <td><code>{{ it.amazon_asin }}</code></td>
-      <td><code>{{ it.walmart_item_id }}</code></td>
-      <td class="num">{{ it.amazon_size|num }} {{ UNIT_LABEL[it.size_unit] }}</td>
-      <td class="num">{{ it.walmart_size|num }} {{ UNIT_LABEL[it.size_unit] }}</td>
-      <td class="num">{{ it.default_qty }}</td>
+      {% for store in ('amazon', 'walmart') %}
+        {% set o = it.preferred(store) %}
+        <td>{% if o %}<code>{{ o.listing_id }}</code> · {{ o.size|num }} {{ u }}{% if o.qty != 1 %} × {{ o.qty }}{% endif %}{% else %}<span class="muted small">not sold there</span>{% endif %}</td>
+      {% endfor %}
+      <td class="small">{% for o in it.options if o.role != 'preferred' %}{{ o.store|title }} {{ o.size|num }} {{ u }}{% if not o.active %} (off){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
       <td>{{ 'yes' if it.active else 'no' }}</td>
       <td><a href="/items/{{ it.id }}/edit">edit</a></td>
     </tr>
@@ -53,9 +55,10 @@
 
 <h2>CSV import and export</h2>
 <div class="panel">
-  <p class="small muted" style="margin-top:0">Same columns as the item table: id, name, category, active, amazon_asin, walmart_item_id,
-    amazon_size, walmart_size, size_unit, default_qty, notes, created_at. Rows with a known id or ASIN + Walmart ID pair update that item.
-    If any row is bad, nothing is imported.</p>
+  <p class="small muted" style="margin-top:0">One row per store listing, with its item's fields: product_id, name, category, active,
+    size_unit, suggest_larger_threshold, suggest_smaller_threshold, notes, option_id, store, listing_id, size, qty, role (preferred or other),
+    option_active, created_at. Rows with the same product_id (or, for new items, the same name) form one item; a known option_id or
+    listing updates that listing. If any row is bad, nothing is imported.</p>
   <div class="row">
     <a class="button secondary" href="/items/export.csv">Export CSV</a>
     <form method="post" action="/items/import" enctype="multipart/form-data" class="row">

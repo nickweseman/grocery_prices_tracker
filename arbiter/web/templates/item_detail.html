@@ -2,6 +2,7 @@
 {% set active = 'items' %}
 {% block title %}{{ item.name }}{% endblock %}
 {% block content %}
+{% set u = UNIT_LABEL[item.size_unit] %}
 <div class="row">
   <h1>{{ item.name }}</h1>
   {% if not item.active %}<span class="badge b-off">deactivated</span>{% endif %}
@@ -12,27 +13,29 @@
 <div class="row" style="align-items:flex-start">
   <div class="panel">
     <dl class="kv">
-      <dt>Amazon</dt><dd><a href="{{ amazon_url }}" target="_blank" rel="noopener">{{ item.amazon_asin }}</a> · {{ item.amazon_size|num }} {{ UNIT_LABEL[item.size_unit] }}</dd>
-      <dt>Walmart</dt><dd><a href="{{ walmart_url }}" target="_blank" rel="noopener">{{ item.walmart_item_id }}</a> · {{ item.walmart_size|num }} {{ UNIT_LABEL[item.size_unit] }}</dd>
-      <dt>Default qty</dt><dd>{{ item.default_qty }}</dd>
+      <dt>Unit</dt><dd>{{ u }}</dd>
+      <dt>Suggest larger</dt><dd>at {{ thresholds[0]|pct(0) }} cheaper per {{ u }}{% if item.suggest_larger_threshold is none %} <span class="muted small">(default)</span>{% endif %}</dd>
+      <dt>Suggest smaller</dt><dd>at {{ thresholds[1]|pct(0) }} cheaper per {{ u }}{% if item.suggest_smaller_threshold is none %} <span class="muted small">(default)</span>{% endif %}</dd>
       {% if item.category %}<dt>Category</dt><dd>{{ item.category }}</dd>{% endif %}
       {% if item.notes %}<dt>Notes</dt><dd>{{ item.notes }}</dd>{% endif %}
       <dt>Added</dt><dd>{{ item.created_at|when }}</dd>
     </dl>
   </div>
   <div class="panel">
-    <b>Latest evaluation</b>
+    <b>Latest evaluation</b> <span class="small muted">(preferred sizes)</span>
     {% if latest %}
       {% set ev, run = latest %}
       <dl class="kv" style="margin-top:.4rem">
         <dt>Run</dt><dd><a href="/?run={{ run.id }}">{{ run.id }}</a> · {{ run.started_at|when }}</dd>
-        <dt>Amazon</dt><dd>{{ ev.amazon_effective_unit|cents }}/{{ UNIT_LABEL[item.size_unit] }} after cashback</dd>
-        <dt>Walmart</dt><dd>{{ ev.walmart_effective_unit|cents }}/{{ UNIT_LABEL[item.size_unit] }} after cashback</dd>
+        <dt>Amazon</dt><dd>{{ ev.amazon_effective_unit|cents }}/{{ u }} after cashback</dd>
+        <dt>Walmart</dt><dd>{{ ev.walmart_effective_unit|cents }}/{{ u }} after cashback</dd>
         <dt>Winner</dt><dd>{% if ev.winner %}{{ ev.winner|title }}{% if ev.winner_channel == 'sns' %} S&amp;S{% endif %}{% else %}–{% endif %}</dd>
         <dt>Edge</dt><dd>{% if ev.winner and ev.edge_pct is none %}only option{% else %}{{ ev.edge_pct|pct }}{% endif %}</dd>
         <dt>Cross-store</dt><dd>{% if ev.cross_tier %}<span class="badge b-{{ ev.cross_tier }}">{{ CROSS_LABEL[ev.cross_tier] }}</span>{% else %}–{% endif %}</dd>
         <dt>History</dt><dd>{% if ev.hist_tier == 'building' %}<span class="badge b-building">Building history, {{ ev.hist_n }}/{{ settings.history.min_obs }}</span>
           {% elif ev.hist_tier %}<span class="badge b-{{ ev.hist_tier }}">{{ HIST_LABEL[ev.hist_tier] }}</span> <span class="small muted">({{ ev.hist_percentile|pct(0) }} of past prices were higher)</span>{% else %}–{% endif %}</dd>
+        {% if ev.suggest_larger_pct is not none %}<dt>Larger size</dt><dd>{{ ev.suggest_larger_pct|pct(0) }} cheaper per {{ u }}</dd>{% endif %}
+        {% if ev.suggest_smaller_pct is not none %}<dt>Smaller size</dt><dd>{{ ev.suggest_smaller_pct|pct(0) }} cheaper per {{ u }}</dd>{% endif %}
       </dl>
     {% else %}
       <p class="muted small">Not in any run yet.</p>
@@ -40,15 +43,76 @@
   </div>
 </div>
 
+<h2 id="options">Store listings</h2>
+<p class="small muted">The preferred listing at each store is the size you usually buy; it decides the winner and the badges.
+  Other sizes are priced too and suggested on the review page when cheaper per {{ u }}. Making a listing preferred turns
+  the store's previous preferred listing into an other size.</p>
+{% if option_errors %}
+  <div class="note bad"><b>Not saved:</b><ul>{% for e in option_errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+<table>
+  <thead><tr><th>Store</th><th>Listing</th><th class="num">Size ({{ u }})</th><th class="num">Qty</th><th>Role</th><th>Active</th><th></th><th></th></tr></thead>
+  <tbody>
+  {% for o in item.options %}
+    <tr class="{{ '' if o.active else 'dim' }}">
+      <td>{{ o.store|title }}</td>
+      <td><a href="{{ urls[o.id] }}" target="_blank" rel="noopener"><code>{{ o.listing_id }}</code></a></td>
+      <td colspan="4">
+        <form method="post" action="/options/{{ o.id }}/edit" class="row">
+          <input type="text" name="size" value="{{ o.size|num }}" inputmode="decimal" size="6" aria-label="Size" required>
+          <input type="number" name="qty" value="{{ o.qty }}" min="1" style="width:4rem" aria-label="Quantity" required>
+          <select name="role" aria-label="Role">
+            <option value="preferred" {% if o.role == 'preferred' %}selected{% endif %}>preferred</option>
+            <option value="other" {% if o.role == 'other' %}selected{% endif %}>other size</option>
+          </select>
+          <label class="small" style="font-weight:normal"><input type="checkbox" name="active" value="1" {% if o.active %}checked{% endif %}> active</label>
+          <button type="submit" class="secondary">Save</button>
+        </form>
+      </td>
+      <td></td>
+      <td>
+        {% if item.options|length > 1 %}
+        <form method="post" action="/options/{{ o.id }}/delete"
+              onsubmit="return confirm('Remove this listing and its price history? This cannot be undone.')">
+          <input type="hidden" name="confirm" value="delete">
+          <button type="submit" class="danger">Remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="panel" style="margin-top:.8rem">
+  <b>Add a listing</b> <span class="small muted">(another size, or a store the item is not listed at yet)</span>
+  <form method="post" action="/items/{{ item.id }}/options" class="row" style="margin-top:.4rem">
+    <select name="store" aria-label="Store" required>
+      <option value="amazon">Amazon</option>
+      <option value="walmart">Walmart</option>
+    </select>
+    <input type="text" name="listing" placeholder="URL, ASIN or Walmart item ID" required aria-label="Listing">
+    <input type="text" name="size" placeholder="Size in {{ u }}" inputmode="decimal" size="8" required aria-label="Size">
+    <input type="number" name="qty" value="1" min="1" style="width:4rem" aria-label="Quantity" required>
+    <select name="role" aria-label="Role">
+      <option value="other">other size</option>
+      <option value="preferred">preferred</option>
+    </select>
+    <button type="submit">Add listing</button>
+  </form>
+  <p class="small muted" style="margin-bottom:0">Type the size from the product page; nothing is fetched. A Walmart listing
+    must also be on your Walmart List on walmart.com.</p>
+</div>
+
 {% if ignored %}
 <h2>Ignored notes</h2>
 <table>
-  <thead><tr><th>Store</th><th>Note</th><th>Ignored</th><th></th></tr></thead>
-  <tbody>{% for n in ignored %}
+  <thead><tr><th>Listing</th><th>Note</th><th>Ignored</th><th></th></tr></thead>
+  <tbody>{% for n, o in ignored %}
     <tr>
-      <td>{{ n.store|title }}</td><td>{{ n.message }}</td><td class="small">{{ n.created_at|when }}</td>
+      <td>{{ o.store|title }} {{ o.size|num }} {{ u }}</td><td>{{ n.message }}</td><td class="small">{{ n.created_at|when }}</td>
       <td><form method="post" action="/items/{{ item.id }}/unignore">
-        <input type="hidden" name="store" value="{{ n.store }}"><input type="hidden" name="message" value="{{ n.message }}">
+        <input type="hidden" name="option_id" value="{{ o.id }}"><input type="hidden" name="message" value="{{ n.message }}">
         <button type="submit" class="secondary">Show again</button></form></td>
     </tr>
   {% endfor %}</tbody>
@@ -59,14 +123,14 @@
 <p class="small muted">The price-history chart arrives with the History phase (Phase 6).</p>
 {% if observations %}
 <table>
-  <thead><tr><th class="num">Run</th><th>When</th><th>Store</th><th>Available</th><th class="num">Price</th><th class="num">S&amp;S</th>
+  <thead><tr><th class="num">Run</th><th>When</th><th>Listing</th><th>Available</th><th class="num">Price</th><th class="num">S&amp;S</th>
     <th>Coupon</th><th class="num">Walmart Cash</th><th>Size on page</th><th>Warnings</th></tr></thead>
   <tbody>
-  {% for o, run in observations %}
+  {% for o, run, opt in observations %}
     <tr class="{{ '' if o.available else 'dim' }}">
       <td class="num"><a href="/runs/{{ run.id }}">{{ run.id }}</a></td>
       <td class="small">{{ o.scraped_at|when }}</td>
-      <td>{{ o.store|title }}</td>
+      <td>{{ opt.store|title }} {{ opt.size|num }} {{ u }}</td>
       <td>{{ 'yes' if o.available else 'no' }}</td>
       <td class="num">{{ o.list_price|money if o.list_price is not none else '' }}</td>
       <td class="num">{{ o.sns_price|money if o.sns_price is not none else '' }}</td>

@@ -10,7 +10,7 @@
   {% else %}
     <span class="muted small">{{ c.status or 'not available' }}</span>
   {% endif %}
-  <div><a class="small" href="{{ c.url }}" target="_blank" rel="noopener">open</a></div>
+  {% if c.url %}<div><a class="small" href="{{ c.url }}" target="_blank" rel="noopener">open</a></div>{% endif %}
 {% endmacro %}
 
 {% block content %}
@@ -93,7 +93,7 @@
   <thead><tr>
     <th data-sort="approve">Approve</th>
     <th data-sort="item">Item</th>
-    <th data-sort="winner">Winner</th>
+    <th data-sort="winner" title="The preferred winner is selected; switch to the other store or another size">Buy</th>
     <th data-sort="amazon">Amazon</th>
     <th data-sort="walmart">Walmart</th>
     <th data-sort="edge" class="num">Edge</th>
@@ -104,8 +104,6 @@
   <tbody>
   {% for r in rv.rows %}
     <tr data-item="{{ r.item.id }}"
-        data-price-amazon="{{ r.amazon.cart_price if r.amazon.cart_price is not none else '' }}"
-        data-price-walmart="{{ r.walmart.cart_price if r.walmart.cart_price is not none else '' }}"
         data-k-default="{{ loop.index }}" data-k-item="{{ r.item.name|lower }}"
         data-k-winner="{{ 'amazon s&s' if r.sns else r.winner }}"
         data-k-amazon="{{ r.amazon.unit_cents if r.amazon.unit_cents is not none else '' }}"
@@ -122,14 +120,20 @@
       </td>
       <td>
         <a href="/items/{{ r.item.id }}">{{ r.item.name }}</a>
+        {% for tip in r.tips %}
+          <div class="small tip">{{ 'Larger' if tip.larger else 'Smaller' }} size: {{ tip.choice.option.store|title }}
+            {{ tip.choice.option.size|num }} {{ tip.choice.unit }}, {{ tip.discount|pct(0) }} cheaper per {{ tip.choice.unit }}{% if tip.extra_cost is not none %}, {{ '+' if tip.extra_cost >= 0 }}{{ tip.extra_cost|money }}{% endif %}</div>
+        {% endfor %}
       </td>
       <td>
         {% if r.sns %}
           <span class="badge b-sns">Amazon S&amp;S</span>
         {% else %}
-          <select name="winner-{{ r.item.id }}" aria-label="Store for {{ r.item.name }}">
-            {% if r.amazon.cart_price is not none %}<option value="amazon" {% if r.winner == 'amazon' %}selected{% endif %}>Amazon</option>{% endif %}
-            {% if r.walmart.cart_price is not none %}<option value="walmart" {% if r.winner == 'walmart' %}selected{% endif %}>Walmart</option>{% endif %}
+          <select name="option-{{ r.item.id }}" class="choice" aria-label="What to buy for {{ r.item.name }}">
+            {% for c in r.choices %}
+              <option value="{{ c.option.id }}" data-store="{{ c.option.store }}" data-price="{{ c.cart_price }}"
+                      data-qty="{{ c.option.qty }}" {% if c.option.id == r.chosen %}selected{% endif %}>{{ c.label }}</option>
+            {% endfor %}
           </select>
         {% endif %}
       </td>
@@ -167,26 +171,31 @@
 {% if rv.unavailable %}
   <ul>{% for r in rv.unavailable %}
     <li><a href="/items/{{ r.item.id }}">{{ r.item.name }}</a>
-      <span class="muted small">· Amazon: {{ r.amazon.status or 'not available' }} · Walmart: {{ r.walmart.status or 'not available' }}</span></li>
+      <span class="muted small">· Amazon: {{ r.amazon.status or 'not available' }} · Walmart: {{ r.walmart.status or 'not available' }}</span>
+      {% if r.other_sizes %}<div class="small">In stock in another size:
+        {% for c in r.other_sizes %}{{ c.option.store|title }} {{ c.option.size|num }} {{ c.unit }} {{ c.cart_price|money }} ({{ c.unit_cents|cents }}/{{ c.unit }}){% if not loop.last %}; {% endif %}{% endfor %}.
+        Not switched automatically.</div>{% endif %}</li>
   {% endfor %}</ul>
 {% else %}<p class="muted small">Everything had a price at one store or more.</p>{% endif %}
 
 <h2>Needs attention</h2>
 {% if rv.attention %}
-  {# Ticked notes are ignored for good (matched on item, store and exact text); undo on the item's page. #}
+  {# Ticked notes are ignored for good (matched on the listing and exact text); undo on the item's page. #}
   <form method="post" action="/attention/ignore">
     <input type="hidden" name="back" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
     <table>
-      <thead><tr><th>Ignore</th><th>Item</th><th>Store</th><th>Problem</th></tr></thead>
+      <thead><tr><th>Ignore</th><th>Item</th><th>Listing</th><th>Problem</th></tr></thead>
       <tbody>{% for a in rv.attention %}
         <tr>
-          <td><input type="checkbox" name="note" value='{{ [a.item.id, a.store, a.message]|tojson }}' aria-label="Ignore this note"></td>
-          <td><a href="/items/{{ a.item.id }}">{{ a.item.name }}</a></td><td>{{ a.store|title }}</td><td>{{ a.message }}</td>
+          <td><input type="checkbox" name="note" value='{{ [a.option.id, a.message]|tojson }}' aria-label="Ignore this note"></td>
+          <td><a href="/items/{{ a.item.id }}">{{ a.item.name }}</a></td>
+          <td>{{ a.store|title }} {{ a.option.size|num }} {{ UNIT_LABEL[a.item.size_unit] }}{% if a.option.role != 'preferred' %} <span class="muted small">(other size)</span>{% endif %}</td>
+          <td>{{ a.message }}</td>
         </tr>
       {% endfor %}</tbody>
     </table>
     <p class="row"><button type="submit" class="secondary">Ignore checked</button>
-      <span class="muted small">Ignored notes never show again for that item. Fix the item instead if the note is right.</span></p>
+      <span class="muted small">Ignored notes never show again for that listing. Fix the item instead if the note is right.</span></p>
   </form>
 {% else %}<p class="muted small">Nothing to check.</p>{% endif %}
 {% if rv.ignored %}<p class="muted small">{{ rv.ignored }} ignored note{{ 's' if rv.ignored != 1 }} hidden. Each item's page lists its ignored notes.</p>{% endif %}

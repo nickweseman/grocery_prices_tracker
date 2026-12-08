@@ -7,7 +7,9 @@
   {% if errors %}
     <div class="note bad"><b>Not saved:</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
   {% endif %}
+  {% set editing = true %}
   {% include "_item_fields.html" %}
+  <p class="small muted">Store listings, their sizes and roles are edited on the <a href="/items/{{ item.id }}#options">item's page</a>.</p>
   <p class="row"><button type="submit">Save changes</button> <a href="/items/{{ item.id }}">Cancel</a></p>
 </form>
 
@@ -25,7 +27,7 @@
     {% endif %}
   </form>
   <form method="post" action="/items/{{ item.id }}/delete" class="row" style="margin-top:.8rem"
-        onsubmit="return confirm('Delete this item and all of its price history? This cannot be undone.')">
+        onsubmit="return confirm('Delete this item, all its listings and their price history? This cannot be undone.')">
     <input type="hidden" name="confirm" value="delete">
     <button type="submit" class="danger">Delete item and history</button>
   </form>

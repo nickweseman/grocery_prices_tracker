@@ -6,9 +6,10 @@
   const tbody = table.tBodies[0];
   const mins = { amazon: parseFloat(totals.dataset.minAmazon), walmart: parseFloat(totals.dataset.minWalmart) };
 
-  function rowStore(tr) {
-    const sel = tr.querySelector("select[name^='winner-']");
-    return sel ? sel.value : null;
+  // The row's Buy select: each option carries its store and one unit's cart price.
+  function rowChoice(tr) {
+    const sel = tr.querySelector("select.choice");
+    return sel && sel.selectedOptions.length ? sel.selectedOptions[0] : null;
   }
 
   function updateTotals() {
@@ -16,8 +17,10 @@
     for (const tr of tbody.rows) {
       const box = tr.querySelector("input[name='approve']");
       if (!box || !box.checked) continue;
-      const store = rowStore(tr);
-      const price = parseFloat(tr.dataset["price" + store.charAt(0).toUpperCase() + store.slice(1)]);
+      const choice = rowChoice(tr);
+      if (!choice) continue;
+      const store = choice.dataset.store;
+      const price = parseFloat(choice.dataset.price);
       const qty = parseInt(tr.querySelector("input.qty").value, 10) || 0;
       if (!isNaN(price)) sum[store] += price * qty;
     }
@@ -64,7 +67,14 @@
     });
   });
 
-  table.addEventListener("change", updateTotals);
+  // Switching to another size puts that option's usual quantity in the Qty box.
+  table.addEventListener("change", (e) => {
+    if (e.target.matches("select.choice")) {
+      const qty = e.target.closest("tr").querySelector("input.qty");
+      if (qty) qty.value = e.target.selectedOptions[0].dataset.qty || 1;
+    }
+    updateTotals();
+  });
   table.addEventListener("input", updateTotals);
   updateTotals();
 })();

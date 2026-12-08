@@ -1,66 +1,117 @@
-id,name,category,active,amazon_asin,walmart_item_id,amazon_size,walmart_size,size_unit,default_qty,notes,created_at
-1,Pepperidge Farm Farmhouse Butter Bread 22 oz,Bakery,true,B0855BC375,941993352,22,22,oz,1,sizes unconfirmed (from Walmart title),2026-12-07 18:51:28
-2,Frozen Blackberries 16 oz,Frozen,true,B08YJ4ZYLV,10543666,16,16,oz,1,sizes unconfirmed (from Walmart title),2026-12-07 18:51:28
-3,Grillo's Classic Dill Pickle Spears 32 fl oz,Pantry,true,B07813K57X,143105821,32,32,fl_oz,1,sizes unconfirmed (from Walmart title),2026-12-07 18:51:28
-4,Mission Carb Balance Fajita Tortillas 8 ct,Bakery,true,B0CL7ZK1BB,19757982,8,8,count,1,sizes unconfirmed (from Walmart title),2026-12-07 18:51:28
-5,Half & Half 32 fl oz,Dairy,true,B07WSCNX9Q,10450338,32,32,fl_oz,1,sizes unconfirmed (from Walmart title),2026-12-07 18:51:28
-6,"Extra Large White Eggs, Grade A, 12 Ct",,true,B0FBNVS43Q,145051970,12,12,count,1,,2026-12-07 20:06:30
-7,"2% Reduced Fat Milk, Half Gallon, 64 Fl Oz",,true,B07DGSL8FX,10450119,64,64,fl_oz,1,,2026-12-07 20:27:12
-8,"Vlasic Pickle Spears, 24. fl. oz.",,true,B084SB82QP,10308868,24,24,fl_oz,1,,2026-12-07 20:30:11
-9,"Claussen Pickle Spears, 24 oz",,true,B000XGF4UM,10448056,24,24,fl_oz,1,,2026-12-07 20:31:26
-10,"WHEAT THINS Original Flavor, Party Size, 20 oz",,true,B08LWYX3B2,357578452,20,20,oz,1,,2026-12-07 20:34:19
-11,"Farm Rich Breaded Mozzarella Cheese Sticks, 48 oz",,true,B0C4QTL73K,3772509186,48,48,oz,1,,2026-12-07 20:37:12
-12,"Strawberries, 1 lb",,true,B000P6J0SM,44391605,16,16,oz,1,,2026-12-07 20:38:28
-13,"Strawberries, 2 lb",,true,B000P6J0SM,22660282,16,32,oz,1,,2026-12-07 20:41:27
-14,"Blueberries, 18 oz",,true,B003AYKYIG,161115457,16,18,oz,1,,2026-12-07 20:49:38
-15,"Blackberries, 6 oz",,true,B000P717MI,47314798,6,6,oz,1,,2026-12-07 20:50:26
-16,"Raspberries, 6 oz",,true,B000P6G12U,44391666,6,6,oz,1,,2026-12-07 20:51:32
-17,"Raspberries, 12 oz",,true,B0029BLMFK,44390957,12,12,oz,1,,2026-12-07 20:51:58
-18,"Bartlett Pears, 3 lb Bag",,true,B01M1E843B,929297252,32,48,oz,1,,2026-12-07 20:53:28
-19,"Gala Apples, 3 lb Bag",,true,B07XW1R4VL,44390958,48,48,oz,1,,2026-12-07 20:54:16
-20,"Honeycrisp Apples, 3 lb",,true,B07XW1BZR5,151762086,48,48,oz,1,,2026-12-07 20:57:19
-21,"Fuji Apples, 3 lb Bag",,true,B07XLV5S5M,44391639,48,48,oz,1,,2026-12-07 20:58:18
-22,"Cosmic Crisp Apples, 3 lb Bag",,true,B07XW1BZR5,852338655,48,48,oz,1,,2026-12-07 21:01:13
-23,Green Seedless Grapes,,true,B09MDTP3L8,44390943,48,36,oz,1,,2026-12-07 21:02:51
-24,Red Seedless Grapes,,true,B09MDSWXRW,47770140,48,36,oz,1,,2026-12-07 21:03:39
-25,Large White Eggs 18 Count,,true,B0FBNVS43Q,172844767,12,18,count,1,,2026-12-07 21:08:51
-26,"Banana, 5 Bunch",,true,B07ZLFPXHC,44390948,5,1,count,1,,2026-12-07 21:10:41
-27,"Sweet Potatoes, 3 lb Bag",,true,B079M54HW4,132720824,48,48,oz,1,,2026-12-07 21:12:45
-28,"Sweet Potato, Each",,true,B079M54HW4,44390964,48,17.27,oz,1,,2026-12-07 21:14:38
-29,"Baby Peeled Carrots, 1lb Bag",,true,B07XW1MJD8,10451315,16,16,oz,1,,2026-12-07 21:15:45
-30,"Baby-Cut Carrots, 2 lb Bag",,true,B07XW1681L,10451316,32,32,oz,1,,2026-12-07 21:16:25
-31,"Carrot Chips, 1 lb, Bag",,true,B07XW1KZFZ,44391001,16,16,oz,1,,2026-12-07 21:17:31
-32,"A&W Zero Sugar Root Beer, 12 fl oz, 12 Pack",,true,B008D5TTJ2,17619868,144,144,fl_oz,1,,2026-12-07 21:19:07
-33,"A&W Zero Sugar Root Beer, 2 L Bottle",,true,B008D5TTJ2,16777402,144,67.6,fl_oz,1,,2026-12-07 21:20:51
-34,"A&W Zero Sugar Root Beer, 16.9 fl oz, 6 Pack Bottles",,true,B008D5TTJ2,16627505,144,101.4,fl_oz,1,,2026-12-07 21:21:40
-35,"Dr Pepper, 12 fl oz, 12 Pack Cans",,true,B000R9COOY,10452492,144,144,fl_oz,1,,2026-12-07 21:22:55
-36,"Dr Pepper, 16.9 fl oz, 6 Pack Bottles",,true,B000R9COOY,15136784,144,101.4,fl_oz,1,,2026-12-07 21:23:43
-37,"Dr Pepper, 12 fl oz, 24 Pack Cans",,true,B000R9COOY,20854244,144,288,fl_oz,1,,2026-12-07 21:24:27
-38,"Honey Ham, 9 oz",,true,B07YVMYJFR,10315854,9,9,oz,1,,2026-12-07 21:30:45
-39,"Honey Ham, 16 oz",,true,B07YVMYJFR,47394318,9,16,oz,1,,2026-12-07 21:32:01
-40,"Black Forest Ham, 9 oz",,true,B07YVMNBRZ,5023879305,9,9,oz,1,,2026-12-07 21:33:03
-41,"Black Forest Ham, 16 oz",,true,B0D645BWGM,47394319,16,16,oz,1,,2026-12-07 21:33:41
-42,"Honey Turkey Breast, 9 oz",,true,B07YVMGCM9,36461927,9,9,oz,1,,2026-12-07 21:35:25
-43,"Oven Roasted Turkey Breast, 9 oz",,true,B07YVMY31Y,10315853,9,9,oz,1,,2026-12-07 21:37:06
-44,"Oven Roasted Turkey Breast, 16 oz",,true,B0D642R2ZQ,47394316,16,16,oz,1,,2026-12-07 21:37:38
-45,"Smoked Turkey Breast, 32 oz Bag",,true,B07YVNB3DW,352824997,9,32,oz,1,,2026-12-07 21:39:58
-46,"Mission Super Soft Flour Tortillas, Soft Taco Size, 10 Count",,true,B00BM0ZUDY,10309357,20,10,count,1,,2026-12-07 21:42:22
-47,"Mission Carb Balance Flour Tortillas, Soft Taco Size, 8 Count",,true,B0065MZU6G,19757985,8,8,count,1,,2026-12-07 21:43:56
-48,"Pepperidge Farm Farmhouse Sourdough Bread, 24 oz Bag",,true,B00060N3Y4,10452846,24,24,oz,1,,2026-12-07 21:44:53
-49,"Blueberries, 16 oz (Frozen)",,true,B08YJ3D6CQ,13252699,16,16,oz,1,,2026-12-07 21:53:59
-50,"Blueberries, 40 oz (Frozen)",,true,B0BZTNLTXC,700604894,48,40,oz,1,,2026-12-07 21:54:34
-51,"Blueberries, 48 oz (Frozen)",,true,B0BZTNLTXC,32252308,48,48,oz,1,,2026-12-07 21:55:06
-52,"Whole Berry Medley, 16 oz (Frozen)",,true,B08YJ3539H,10543668,16,16,oz,1,,2026-12-07 21:58:37
-53,"Whole Strawberries, 16 oz (Frozen)",,true,B08YJ35DJZ,10543663,16,16,oz,1,,2026-12-07 21:59:43
-54,"Sliced Strawberries, 64 Oz, Frozen",,true,B08YHYHTNS,672666564,16,64,oz,1,,2026-12-07 22:00:38
-55,"Mango Chunks, 16 oz (Frozen)",,true,B08YHT8GTX,31712522,16,16,oz,1,,2026-12-07 22:01:27
-56,"Mango Chunks, 48 oz (Frozen)",,true,B08YHT8GTX,46807534,16,48,oz,1,,2026-12-07 22:01:58
-57,"Tropical Fruit Blend, 48 oz (Frozen)",,true,B08YHZ9TT1,26501638,16,48,oz,1,,2026-12-07 22:03:20
-58,"Dark Sweet Cherries, 16 oz (Frozen)",,true,B08YJ4ZMZW,13045006,16,16,oz,1,,2026-12-07 22:04:13
-59,"Dark Sweet Cherries, 40 oz (Frozen)",,true,B08YJ4ZMZW,760946529,16,40,oz,1,,2026-12-07 22:05:11
-60,"Frozen Sliced Peaches, 16 oz",,true,B08YJ18Q7J,10543667,16,16,oz,1,,2026-12-07 22:05:51
-61,"Strawberry Banana Blend, 48 oz (Frozen)",,true,B08YJ7Z16W,137862727,16,48,oz,1,,2026-12-07 22:06:59
-62,"Raspberries, 12 oz (Frozen)",,true,B08YHYLM1L,10543665,16,12,oz,1,,2026-12-07 22:08:07
-63,"Raspberries, 24 oz (Frozen)",,true,B08YHYLM1L,26178287,16,24,oz,1,,2026-12-07 22:08:45
-64,"Liquid Egg Whites, 32 oz",,true,B08BKXR17P,13925176,32,32,fl_oz,1,,2026-12-07 22:12:23
-65,"Liquid Egg Whites, 16 Fl Oz",,true,B08BKXR8GJ,13925176,16,32,fl_oz,1,,2026-12-07 22:12:58
+product_id,name,category,active,size_unit,suggest_larger_threshold,suggest_smaller_threshold,notes,option_id,store,listing_id,size,qty,role,option_active,created_at
+1,Pepperidge Farm Farmhouse Butter Bread 22 oz,Bakery,true,oz,,,sizes unconfirmed (from Walmart title),1,amazon,B0855BC375,22,1,preferred,true,2026-12-07 18:51:28
+1,Pepperidge Farm Farmhouse Butter Bread 22 oz,Bakery,true,oz,,,sizes unconfirmed (from Walmart title),2,walmart,941993352,22,1,preferred,true,2026-12-07 18:51:28
+2,Frozen Blackberries 16 oz,Frozen,true,oz,,,sizes unconfirmed (from Walmart title),3,amazon,B08YJ4ZYLV,16,1,preferred,true,2026-12-07 18:51:28
+2,Frozen Blackberries 16 oz,Frozen,true,oz,,,sizes unconfirmed (from Walmart title),4,walmart,10543666,16,1,preferred,true,2026-12-07 18:51:28
+3,Grillo's Classic Dill Pickle Spears 32 fl oz,Pantry,true,fl_oz,,,sizes unconfirmed (from Walmart title),5,amazon,B07813K57X,32,1,preferred,true,2026-12-07 18:51:28
+3,Grillo's Classic Dill Pickle Spears 32 fl oz,Pantry,true,fl_oz,,,sizes unconfirmed (from Walmart title),6,walmart,143105821,32,1,preferred,true,2026-12-07 18:51:28
+4,Mission Carb Balance Fajita Tortillas 8 ct,Bakery,true,count,,,sizes unconfirmed (from Walmart title),7,amazon,B0CL7ZK1BB,8,1,preferred,true,2026-12-07 18:51:28
+4,Mission Carb Balance Fajita Tortillas 8 ct,Bakery,true,count,,,sizes unconfirmed (from Walmart title),8,walmart,19757982,8,1,preferred,true,2026-12-07 18:51:28
+5,Half & Half 32 fl oz,Dairy,true,fl_oz,,,sizes unconfirmed (from Walmart title),9,amazon,B07WSCNX9Q,32,1,preferred,true,2026-12-07 18:51:28
+5,Half & Half 32 fl oz,Dairy,true,fl_oz,,,sizes unconfirmed (from Walmart title),10,walmart,10450338,32,1,preferred,true,2026-12-07 18:51:28
+6,White Eggs,Dairy,true,count,,,,11,amazon,B0FBNVS43Q,12,1,preferred,true,2026-12-07 20:06:30
+6,White Eggs,Dairy,true,count,,,,12,walmart,145051970,12,1,preferred,true,2026-12-07 20:06:30
+6,White Eggs,Dairy,true,count,,,,13,walmart,172844767,18,1,other,true,2026-12-07 21:08:51
+7,"2% Reduced Fat Milk, Half Gallon, 64 Fl Oz",Dairy,true,fl_oz,,,,14,amazon,B07DGSL8FX,64,1,preferred,true,2026-12-07 20:27:12
+7,"2% Reduced Fat Milk, Half Gallon, 64 Fl Oz",Dairy,true,fl_oz,,,,15,walmart,10450119,64,1,preferred,true,2026-12-07 20:27:12
+8,"Vlasic Pickle Spears, 24. fl. oz.",Pantry,true,oz,,,,16,amazon,B084SB82QP,24,1,preferred,true,2026-12-07 20:30:11
+8,"Vlasic Pickle Spears, 24. fl. oz.",Pantry,true,oz,,,,17,walmart,10308868,24,1,preferred,true,2026-12-07 20:30:11
+9,"Claussen Pickle Spears, 24 oz",Pantry,true,fl_oz,,,,18,amazon,B000XGF4UM,24,1,preferred,true,2026-12-07 20:31:26
+9,"Claussen Pickle Spears, 24 oz",Pantry,true,fl_oz,,,,19,walmart,10448056,24,1,preferred,true,2026-12-07 20:31:26
+10,"WHEAT THINS Original Flavor, Party Size, 20 oz",Pantry,true,oz,,,,20,amazon,B08LWYX3B2,20,1,preferred,true,2026-12-07 20:34:19
+10,"WHEAT THINS Original Flavor, Party Size, 20 oz",Pantry,true,oz,,,,21,walmart,357578452,20,1,preferred,true,2026-12-07 20:34:19
+11,"Farm Rich Breaded Mozzarella Cheese Sticks, 48 oz",Frozen,true,oz,,,,22,amazon,B0C4QTL73K,48,1,preferred,true,2026-12-07 20:37:12
+11,"Farm Rich Breaded Mozzarella Cheese Sticks, 48 oz",Frozen,true,oz,,,,23,walmart,3772509186,48,1,preferred,true,2026-12-07 20:37:12
+12,Strawberries,Produce,true,oz,,,,24,amazon,B000P6J0SM,16,1,preferred,true,2026-12-07 20:38:28
+12,Strawberries,Produce,true,oz,,,,25,walmart,44391605,16,1,preferred,true,2026-12-07 20:38:28
+12,Strawberries,Produce,true,oz,,,,26,walmart,22660282,32,1,other,true,2026-12-07 20:41:27
+14,"Blueberries, 18 oz",Produce,true,oz,,,,27,amazon,B003AYKYIG,16,1,preferred,true,2026-12-07 20:49:38
+14,"Blueberries, 18 oz",Produce,true,oz,,,,28,walmart,161115457,18,1,preferred,true,2026-12-07 20:49:38
+15,"Blackberries, 6 oz",Produce,true,oz,,,,29,amazon,B000P717MI,6,1,preferred,true,2026-12-07 20:50:26
+15,"Blackberries, 6 oz",Produce,true,oz,,,,30,walmart,47314798,6,1,preferred,true,2026-12-07 20:50:26
+16,Raspberries,Produce,true,oz,,,,31,amazon,B000P6G12U,6,1,preferred,true,2026-12-07 20:51:32
+16,Raspberries,Produce,true,oz,,,,32,amazon,B0029BLMFK,12,1,other,true,2026-12-07 20:51:58
+16,Raspberries,Produce,true,oz,,,,33,walmart,44391666,6,1,preferred,true,2026-12-07 20:51:32
+16,Raspberries,Produce,true,oz,,,,34,walmart,44390957,12,1,other,true,2026-12-07 20:51:58
+18,"Bartlett Pears, 3 lb Bag",Produce,true,oz,,,,35,amazon,B01M1E843B,32,1,preferred,true,2026-12-07 20:53:28
+18,"Bartlett Pears, 3 lb Bag",Produce,true,oz,,,,36,walmart,929297252,48,1,preferred,true,2026-12-07 20:53:28
+19,"Gala Apples, 3 lb Bag",Produce,true,oz,,,,37,amazon,B07XW1R4VL,48,1,preferred,true,2026-12-07 20:54:16
+19,"Gala Apples, 3 lb Bag",Produce,true,oz,,,,38,walmart,44390958,48,1,preferred,true,2026-12-07 20:54:16
+20,Apples (Honeycrisp or Cosmic Crisp),Produce,true,oz,,,,39,amazon,B07XW1BZR5,48,1,preferred,true,2026-12-07 20:57:19
+20,Apples (Honeycrisp or Cosmic Crisp),Produce,true,oz,,,,40,walmart,151762086,48,1,preferred,true,2026-12-07 20:57:19
+20,Apples (Honeycrisp or Cosmic Crisp),Produce,true,oz,,,,41,walmart,852338655,48,1,other,true,2026-12-07 21:01:13
+21,"Fuji Apples, 3 lb Bag",Produce,true,oz,,,,42,amazon,B07XLV5S5M,48,1,preferred,true,2026-12-07 20:58:18
+21,"Fuji Apples, 3 lb Bag",Produce,true,oz,,,,43,walmart,44391639,48,1,preferred,true,2026-12-07 20:58:18
+23,Green Seedless Grapes,Produce,true,oz,,,,44,amazon,B09MDTP3L8,48,1,preferred,true,2026-12-07 21:02:51
+23,Green Seedless Grapes,Produce,true,oz,,,,45,walmart,44390943,36,1,preferred,true,2026-12-07 21:02:51
+24,Red Seedless Grapes,Produce,true,oz,,,,46,amazon,B09MDSWXRW,48,1,preferred,true,2026-12-07 21:03:39
+24,Red Seedless Grapes,Produce,true,oz,,,,47,walmart,47770140,36,1,preferred,true,2026-12-07 21:03:39
+26,"Banana, 5 Bunch",Produce,true,count,,,,48,amazon,B07ZLFPXHC,5,1,preferred,true,2026-12-07 21:10:41
+26,"Banana, 5 Bunch",Produce,true,count,,,,49,walmart,44390948,1,1,preferred,true,2026-12-07 21:10:41
+28,Sweet Potatoes,Produce,true,oz,,,,50,amazon,B079M54HW4,48,1,other,true,2026-12-07 21:12:45
+28,Sweet Potatoes,Produce,true,oz,,,,51,walmart,44390964,17.27,1,preferred,true,2026-12-07 21:14:38
+28,Sweet Potatoes,Produce,true,oz,,,,52,walmart,132720824,48,1,other,true,2026-12-07 21:12:45
+29,Baby Carrots,Produce,true,oz,,,,53,amazon,B07XW1MJD8,16,1,preferred,true,2026-12-07 21:15:45
+29,Baby Carrots,Produce,true,oz,,,,54,amazon,B07XW1681L,32,1,other,true,2026-12-07 21:16:25
+29,Baby Carrots,Produce,true,oz,,,,55,walmart,10451315,16,1,preferred,true,2026-12-07 21:15:45
+29,Baby Carrots,Produce,true,oz,,,,56,walmart,10451316,32,1,other,true,2026-12-07 21:16:25
+31,"Carrot Chips, 1 lb, Bag",Produce,true,oz,,,,57,amazon,B07XW1KZFZ,16,1,preferred,true,2026-12-07 21:17:31
+31,"Carrot Chips, 1 lb, Bag",Produce,true,oz,,,,58,walmart,44391001,16,1,preferred,true,2026-12-07 21:17:31
+32,A&W Zero Sugar Root Beer,Beverages,true,fl_oz,,,,59,amazon,B008D5TTJ2,144,1,preferred,true,2026-12-07 21:19:07
+32,A&W Zero Sugar Root Beer,Beverages,true,fl_oz,,,,60,walmart,17619868,144,1,preferred,true,2026-12-07 21:19:07
+32,A&W Zero Sugar Root Beer,Beverages,true,fl_oz,,,,61,walmart,16627505,101.4,1,other,true,2026-12-07 21:21:40
+32,A&W Zero Sugar Root Beer,Beverages,true,fl_oz,,,,62,walmart,16777402,67.6,1,other,true,2026-12-07 21:20:51
+35,Dr Pepper,Beverages,true,fl_oz,,,,63,amazon,B000R9COOY,144,1,preferred,true,2026-12-07 21:22:55
+35,Dr Pepper,Beverages,true,fl_oz,,,,64,walmart,10452492,144,1,preferred,true,2026-12-07 21:22:55
+35,Dr Pepper,Beverages,true,fl_oz,,,,65,walmart,15136784,101.4,1,other,true,2026-12-07 21:23:43
+35,Dr Pepper,Beverages,true,fl_oz,,,,66,walmart,20854244,288,1,other,true,2026-12-07 21:24:27
+39,Honey Ham,Deli,true,oz,,,,67,amazon,B07YVMYJFR,9,1,other,true,2026-12-07 21:30:45
+39,Honey Ham,Deli,true,oz,,,,68,walmart,47394318,16,1,preferred,true,2026-12-07 21:32:01
+39,Honey Ham,Deli,true,oz,,,,69,walmart,10315854,9,1,other,true,2026-12-07 21:30:45
+41,Black Forest Ham,Deli,true,oz,,,,70,amazon,B0D645BWGM,16,1,preferred,true,2026-12-07 21:33:41
+41,Black Forest Ham,Deli,true,oz,,,,71,amazon,B07YVMNBRZ,9,1,other,true,2026-12-07 21:33:03
+41,Black Forest Ham,Deli,true,oz,,,,72,walmart,47394319,16,1,preferred,true,2026-12-07 21:33:41
+41,Black Forest Ham,Deli,true,oz,,,,73,walmart,5023879305,9,1,other,true,2026-12-07 21:33:03
+42,"Honey Turkey Breast, 9 oz",Deli,true,oz,,,,74,amazon,B07YVMGCM9,9,1,preferred,true,2026-12-07 21:35:25
+42,"Honey Turkey Breast, 9 oz",Deli,true,oz,,,,75,walmart,36461927,9,1,preferred,true,2026-12-07 21:35:25
+44,Oven Roasted Turkey Breast,Deli,true,oz,,,,76,amazon,B0D642R2ZQ,16,1,preferred,true,2026-12-07 21:37:38
+44,Oven Roasted Turkey Breast,Deli,true,oz,,,,77,amazon,B07YVMY31Y,9,1,other,true,2026-12-07 21:37:06
+44,Oven Roasted Turkey Breast,Deli,true,oz,,,,78,walmart,47394316,16,1,preferred,true,2026-12-07 21:37:38
+44,Oven Roasted Turkey Breast,Deli,true,oz,,,,79,walmart,10315853,9,1,other,true,2026-12-07 21:37:06
+45,"Smoked Turkey Breast, 32 oz Bag",Deli,true,oz,,,,80,amazon,B07YVNB3DW,9,1,preferred,true,2026-12-07 21:39:58
+45,"Smoked Turkey Breast, 32 oz Bag",Deli,true,oz,,,,81,walmart,352824997,32,1,preferred,true,2026-12-07 21:39:58
+46,"Mission Super Soft Flour Tortillas, Soft Taco Size, 10 Count",Bakery,true,count,,,,82,amazon,B00BM0ZUDY,20,1,preferred,true,2026-12-07 21:42:22
+46,"Mission Super Soft Flour Tortillas, Soft Taco Size, 10 Count",Bakery,true,count,,,,83,walmart,10309357,10,1,preferred,true,2026-12-07 21:42:22
+47,"Mission Carb Balance Flour Tortillas, Soft Taco Size, 8 Count",Bakery,true,count,,,,84,amazon,B0065MZU6G,8,1,preferred,true,2026-12-07 21:43:56
+47,"Mission Carb Balance Flour Tortillas, Soft Taco Size, 8 Count",Bakery,true,count,,,,85,walmart,19757985,8,1,preferred,true,2026-12-07 21:43:56
+48,"Pepperidge Farm Farmhouse Sourdough Bread, 24 oz Bag",Bakery,true,oz,,,,86,amazon,B00060N3Y4,24,1,preferred,true,2026-12-07 21:44:53
+48,"Pepperidge Farm Farmhouse Sourdough Bread, 24 oz Bag",Bakery,true,oz,,,,87,walmart,10452846,24,1,preferred,true,2026-12-07 21:44:53
+49,Frozen Blueberries,Frozen,true,oz,,,,88,amazon,B08YJ3D6CQ,16,1,preferred,true,2026-12-07 21:53:59
+49,Frozen Blueberries,Frozen,true,oz,,,,89,amazon,B0BZTNLTXC,48,1,other,true,2026-12-07 21:55:06
+49,Frozen Blueberries,Frozen,true,oz,,,,90,walmart,13252699,16,1,preferred,true,2026-12-07 21:53:59
+49,Frozen Blueberries,Frozen,true,oz,,,,91,walmart,32252308,48,1,other,true,2026-12-07 21:55:06
+49,Frozen Blueberries,Frozen,true,oz,,,,92,walmart,700604894,40,1,other,true,2026-12-07 21:54:34
+52,"Whole Berry Medley, 16 oz (Frozen)",Frozen,true,oz,,,,93,amazon,B08YJ3539H,16,1,preferred,true,2026-12-07 21:58:37
+52,"Whole Berry Medley, 16 oz (Frozen)",Frozen,true,oz,,,,94,walmart,10543668,16,1,preferred,true,2026-12-07 21:58:37
+53,"Whole Strawberries, 16 oz (Frozen)",Frozen,true,oz,,,,95,amazon,B08YJ35DJZ,16,1,preferred,true,2026-12-07 21:59:43
+53,"Whole Strawberries, 16 oz (Frozen)",Frozen,true,oz,,,,96,walmart,10543663,16,1,preferred,true,2026-12-07 21:59:43
+54,"Sliced Strawberries, 64 Oz, Frozen",Frozen,true,oz,,,,97,amazon,B08YHYHTNS,16,1,preferred,true,2026-12-07 22:00:38
+54,"Sliced Strawberries, 64 Oz, Frozen",Frozen,true,oz,,,,98,walmart,672666564,64,1,preferred,true,2026-12-07 22:00:38
+55,Frozen Mango Chunks,Frozen,true,oz,,,,99,amazon,B08YHT8GTX,16,1,preferred,true,2026-12-07 22:01:27
+55,Frozen Mango Chunks,Frozen,true,oz,,,,100,walmart,31712522,16,1,preferred,true,2026-12-07 22:01:27
+55,Frozen Mango Chunks,Frozen,true,oz,,,,101,walmart,46807534,48,1,other,true,2026-12-07 22:01:58
+57,"Tropical Fruit Blend, 48 oz (Frozen)",Frozen,true,oz,,,,102,amazon,B08YHZ9TT1,16,1,preferred,true,2026-12-07 22:03:20
+57,"Tropical Fruit Blend, 48 oz (Frozen)",Frozen,true,oz,,,,103,walmart,26501638,48,1,preferred,true,2026-12-07 22:03:20
+58,Frozen Dark Sweet Cherries,Frozen,true,oz,,,,104,amazon,B08YJ4ZMZW,16,1,preferred,true,2026-12-07 22:04:13
+58,Frozen Dark Sweet Cherries,Frozen,true,oz,,,,105,walmart,13045006,16,1,preferred,true,2026-12-07 22:04:13
+58,Frozen Dark Sweet Cherries,Frozen,true,oz,,,,106,walmart,760946529,40,1,other,true,2026-12-07 22:05:11
+60,"Frozen Sliced Peaches, 16 oz",Frozen,true,oz,,,,107,amazon,B08YJ18Q7J,16,1,preferred,true,2026-12-07 22:05:51
+60,"Frozen Sliced Peaches, 16 oz",Frozen,true,oz,,,,108,walmart,10543667,16,1,preferred,true,2026-12-07 22:05:51
+61,"Strawberry Banana Blend, 48 oz (Frozen)",Frozen,true,oz,,,,109,amazon,B08YJ7Z16W,16,1,preferred,true,2026-12-07 22:06:59
+61,"Strawberry Banana Blend, 48 oz (Frozen)",Frozen,true,oz,,,,110,walmart,137862727,48,1,preferred,true,2026-12-07 22:06:59
+62,Frozen Raspberries,Frozen,true,oz,,,,111,amazon,B08YHYLM1L,16,1,preferred,true,2026-12-07 22:08:07
+62,Frozen Raspberries,Frozen,true,oz,,,,112,walmart,10543665,12,1,preferred,true,2026-12-07 22:08:07
+62,Frozen Raspberries,Frozen,true,oz,,,,113,walmart,26178287,24,1,other,true,2026-12-07 22:08:45
+64,Liquid Egg Whites,Dairy,true,oz,,,,114,amazon,B08BKXR17P,32,1,preferred,true,2026-12-07 22:12:23
+64,Liquid Egg Whites,Dairy,true,oz,,,,115,amazon,B08BKXR8GJ,16,1,other,true,2026-12-07 22:12:58
+64,Liquid Egg Whites,Dairy,true,oz,,,,116,walmart,13925176,32,1,preferred,true,2026-12-07 22:12:23

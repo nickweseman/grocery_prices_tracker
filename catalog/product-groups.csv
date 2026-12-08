@@ -1,0 +1,36 @@
+item_id,item_name,product,amazon_role,walmart_role,note
+32,"A&W Zero Sugar Root Beer, 12 fl oz, 12 Pack",A&W Zero Sugar Root Beer,preferred,preferred,
+34,"A&W Zero Sugar Root Beer, 16.9 fl oz, 6 Pack Bottles",A&W Zero Sugar Root Beer,shared,other,Amazon listing is the 12 pack above
+33,"A&W Zero Sugar Root Beer, 2 L Bottle",A&W Zero Sugar Root Beer,shared,other,Amazon listing is the 12 pack above
+35,"Dr Pepper, 12 fl oz, 12 Pack Cans",Dr Pepper,preferred,preferred,
+37,"Dr Pepper, 12 fl oz, 24 Pack Cans",Dr Pepper,shared,other,Amazon listing is the 12 pack above
+36,"Dr Pepper, 16.9 fl oz, 6 Pack Bottles",Dr Pepper,shared,other,Amazon listing is the 12 pack above
+6,"Extra Large White Eggs, Grade A, 12 Ct",White Eggs,preferred,preferred,
+25,Large White Eggs 18 Count,White Eggs,shared,other,Amazon sells XL only; accepted as close enough
+28,"Sweet Potato, Each",Sweet Potatoes,shared,preferred,Amazon has the 3 lb bag only (row below)
+27,"Sweet Potatoes, 3 lb Bag",Sweet Potatoes,other,other,Amazon has no single potato: Walmart wins as only option; the bag is suggested when 25% cheaper per oz
+12,"Strawberries, 1 lb",Strawberries,preferred,preferred,
+13,"Strawberries, 2 lb",Strawberries,shared,other,Amazon listing is the 1 lb above
+49,"Blueberries, 16 oz (Frozen)",Frozen Blueberries,preferred,preferred,
+51,"Blueberries, 48 oz (Frozen)",Frozen Blueberries,other,other,
+50,"Blueberries, 40 oz (Frozen)",Frozen Blueberries,shared,other,Amazon listing is the 48 oz above
+58,"Dark Sweet Cherries, 16 oz (Frozen)",Frozen Dark Sweet Cherries,preferred,preferred,
+59,"Dark Sweet Cherries, 40 oz (Frozen)",Frozen Dark Sweet Cherries,shared,other,Amazon listing is the 16 oz above
+55,"Mango Chunks, 16 oz (Frozen)",Frozen Mango Chunks,preferred,preferred,
+56,"Mango Chunks, 48 oz (Frozen)",Frozen Mango Chunks,shared,other,Amazon listing is the 16 oz above
+62,"Raspberries, 12 oz (Frozen)",Frozen Raspberries,preferred,preferred,Amazon 16 oz vs Walmart 12 oz
+63,"Raspberries, 24 oz (Frozen)",Frozen Raspberries,shared,other,Amazon listing is the 16 oz above
+16,"Raspberries, 6 oz",Raspberries,preferred,preferred,
+17,"Raspberries, 12 oz",Raspberries,other,other,
+39,"Honey Ham, 16 oz",Honey Ham,shared,preferred,Amazon has the 9 oz only (row below)
+38,"Honey Ham, 9 oz",Honey Ham,other,other,Amazon has no 16 oz: Walmart wins as only option; 9 oz suggested when same or cheaper per oz
+41,"Black Forest Ham, 16 oz",Black Forest Ham,preferred,preferred,
+40,"Black Forest Ham, 9 oz",Black Forest Ham,other,other,
+44,"Oven Roasted Turkey Breast, 16 oz",Oven Roasted Turkey Breast,preferred,preferred,
+43,"Oven Roasted Turkey Breast, 9 oz",Oven Roasted Turkey Breast,other,other,
+64,"Liquid Egg Whites, 32 oz",Liquid Egg Whites,preferred,preferred,
+65,"Liquid Egg Whites, 16 Fl Oz",Liquid Egg Whites,other,shared,Walmart listing is the 32 oz above
+29,"Baby Peeled Carrots, 1lb Bag",Baby Carrots,preferred,preferred,
+30,"Baby-Cut Carrots, 2 lb Bag",Baby Carrots,other,other,
+20,"Honeycrisp Apples, 3 lb",Apples (Honeycrisp or Cosmic Crisp),preferred,preferred,Amazon B07XW1BZR5 is Honeycrisp; the two varieties count as equivalent
+22,"Cosmic Crisp Apples, 3 lb Bag",Apples (Honeycrisp or Cosmic Crisp),shared,other,Same size: suggested whenever the same price or cheaper per oz

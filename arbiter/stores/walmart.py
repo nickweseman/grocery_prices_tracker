@@ -1,4 +1,4 @@
-"""Walmart delivery adapter: get_offer(item) -> Offer.
+"""Walmart delivery adapter: get_offer(option) -> Offer.
 
 Reads the embedded Next.js state (script#__NEXT_DATA__) first, then ld+json,
 then CSS selectors.
@@ -22,8 +22,8 @@ SIZE_SPEC_NAMES = (
 _DIMENSIONS = re.compile(r"\d\s*x\s*\d.*\b(?:in|inch|inches|cm)\b", re.I)
 
 
-def product_url(sel: dict, item) -> str:
-    return sel["product_url"].format(item_id=item.walmart_item_id)
+def product_url(sel: dict, option) -> str:
+    return sel["product_url"].format(item_id=option.listing_id)
 
 
 def _dec(v) -> Decimal | None:
@@ -130,7 +130,7 @@ class WalmartAdapter:
         self.sel = sel
         self.rng = rng or random.Random()
 
-    def get_offer(self, item) -> Offer:
-        load_product_page(self.page, product_url(self.sel, item), self.sel, self.rng)
+    def get_offer(self, option) -> Offer:
+        load_product_page(self.page, product_url(self.sel, option), self.sel, self.rng)
         check_page(self.page, self.sel)
         return parse_walmart(self.page, self.sel)

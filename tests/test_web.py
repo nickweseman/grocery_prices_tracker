@@ -3,15 +3,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from arbiter.db import open_session
-from arbiter.db.models import Item
+from arbiter.db.models import Option, Product
 from arbiter.evaluate import evaluate_runs
 from arbiter.fetchitem import FetchResult, StoreFetch
-from arbiter.items import ItemIn, add_item
 from arbiter.web.jobs import FetchStatus
-from tests.conftest import D, FIXTURES
+from tests.conftest import D, FIXTURES, add_pair, opt
 from tests.test_evaluate import SEL, make_run, obs
 
 BASE = "http://127.0.0.1:8765"
+
+
+def flat(html: str) -> str:
+    """The page with runs of whitespace collapsed, for checks that span template line breaks."""
+    return " ".join(html.split())
 
 
 class FakeLauncher:
@@ -64,8 +68,8 @@ def s(db_path):
 
 
 def milk(s):
-    return add_item(s, ItemIn(name="Milk", amazon_asin="B00EXAMPL1", walmart_item_id="111",
-                              amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz"))
+    return add_pair(s, name="Milk", amazon_asin="B00EXAMPL1", walmart_item_id="111",
+                    amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz")
 
 
 def test_review_empty_then_with_run(client, s, settings):
@@ -80,6 +84,7 @@ def test_review_empty_then_with_run(client, s, settings):
     assert r.status_code == 200
     assert "Strong Buy" in r.text and "13.3%" in r.text and "2.97¢/fl oz" in r.text
     assert 'name="approve" value="1" checked' in r.text
+    assert f'value="{opt(item, "amazon").id}" data-store="amazon" data-price="4.00" data-qty="1" selected' in flat(r.text)
     assert client.get(f"/?run={run.id}").status_code == 200
     assert client.get("/?run=999").status_code == 404
 
@@ -140,23 +145,25 @@ def test_add_item_flow(client, launcher, s):
     ).to_dict())
     r = client.get("/items/fetch/job1")
     assert r.status_code == 200
-    assert 'value="Amazon Milk 1 Gallon"' in r.text and 'name="amazon_size" value="128"' in r.text
-    assert 'name="walmart_size" value=""' in r.text and "Walmart was not read" in r.text
-    assert 'name="walmart_item_id" value="111"' in r.text
+    page = flat(r.text)
+    assert 'value="Amazon Milk 1 Gallon"' in page and 'name="amazon_size" inputmode="decimal" value="128"' in page
+    assert 'name="walmart_size" inputmode="decimal" value=""' in page and "Walmart was not read" in page
+    assert 'name="walmart_listing" value="111"' in r.text
     assert '<option value="fl_oz" selected>' in r.text
 
-    form = {"name": "Milk", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111", "amazon_size": "128",
-            "walmart_size": "128", "size_unit": "fl_oz", "default_qty": "2", "category": "", "notes": ""}
+    form = {"name": "Milk", "amazon_listing": "B00EXAMPL1", "walmart_listing": "111", "amazon_size": "128",
+            "walmart_size": "128", "size_unit": "fl_oz", "amazon_qty": "2", "walmart_qty": "1", "category": "", "notes": ""}
     r = client.post("/items", data=form, follow_redirects=False)
-    assert r.status_code == 400 and "confirm both sizes" in r.text
+    assert r.status_code == 400 and "confirm the sizes" in r.text
     r = client.post("/items", data={**form, "sizes_ok": "1"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/items/1"
-    item = s.get(Item, 1)
-    assert item.default_qty == 2 and item.amazon_size == D(128)
+    item = s.get(Product, 1)
+    assert item.preferred("amazon").qty == 2 and item.preferred("amazon").size == D(128)
+    assert item.preferred("walmart").listing_id == "111"
     r = client.post("/items", data={**form, "sizes_ok": "1"})
-    assert r.status_code == 400 and "already exists" in r.text
+    assert r.status_code == 400 and "already used by item 1" in r.text
     r = client.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111"})
-    assert "already item 1" in r.text and len(launcher.fetches) == 1
+    assert "already used by item 1" in r.text and len(launcher.fetches) == 1
 
 
 def test_add_item_fetch_errors(client, launcher):
@@ -172,6 +179,20 @@ def test_add_item_fetch_errors(client, launcher):
     assert 'name="sizes_ok"' in r.text and launcher.fetches == []
 
 
+def test_add_item_sold_at_one_store(client, launcher, s):
+    r = client.post("/items/fetch", data={"amazon": "", "walmart": "https://www.walmart.com/ip/Sweet-Potato/44390964"})
+    assert 'name="sizes_ok"' in r.text and launcher.fetches == []  # nothing to fetch without Amazon
+    form = {"name": "Sweet Potato", "walmart_listing": "44390964", "walmart_size": "17.27", "size_unit": "oz",
+            "sizes_ok": "1"}
+    r = client.post("/items", data=form, follow_redirects=False)
+    assert r.status_code == 303
+    item = s.get(Product, 1)
+    assert item.preferred("amazon") is None and item.preferred("walmart").size == D("17.27")
+    assert "not sold there" in client.get("/items").text
+    r = client.post("/items/fetch", data={"amazon": "", "walmart": ""})
+    assert "Paste an Amazon link" in r.text
+
+
 def test_fetch_refused_while_running(client, launcher):
     launcher.active = True
     r = client.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111"})
@@ -182,15 +203,15 @@ def test_items_list_edit_deactivate_delete(client, s):
     milk(s)
     assert "Milk" in client.get("/items").text
     assert "Milk" in client.get("/items/1").text
-    r = client.post("/items/1/edit", data={"name": "Whole Milk", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111",
-                                           "amazon_size": "128", "walmart_size": "64", "size_unit": "fl_oz",
-                                           "default_qty": "1"}, follow_redirects=False)
+    assert "25%" in client.get("/items/1/edit").text  # the default threshold is shown
+    r = client.post("/items/1/edit", data={"name": "Whole Milk", "size_unit": "fl_oz", "suggest_larger_threshold": "30%",
+                                           "suggest_smaller_threshold": ""}, follow_redirects=False)
     assert r.status_code == 303
     s.expire_all()
-    assert s.get(Item, 1).name == "Whole Milk" and s.get(Item, 1).walmart_size == D(64)
-    r = client.post("/items/1/edit", data={"name": "X", "amazon_asin": "B00EXAMPL1", "walmart_item_id": "111",
-                                           "amazon_size": "-1", "walmart_size": "64", "size_unit": "fl_oz",
-                                           "default_qty": "1"})
+    p = s.get(Product, 1)
+    assert p.name == "Whole Milk" and p.suggest_larger_threshold == D("0.3") and p.suggest_smaller_threshold is None
+    assert 'value="30%"' in client.get("/items/1/edit").text
+    r = client.post("/items/1/edit", data={"name": "X", "size_unit": "grams"})
     assert r.status_code == 400 and "Not saved" in r.text
 
     client.post("/items/1/active", data={"active": "0"})
@@ -210,22 +231,22 @@ def test_csv_import_export(client):
     assert r.status_code == 200 and "Imported 5 new" in r.text
     r = client.get("/items/export.csv")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
-    assert len(r.text.splitlines()) == 6
+    assert len(r.text.splitlines()) == 12  # one row per listing
     r = client.post("/items/import", files={"file": ("bad.csv", b"name,bogus\nx,y\n", "text/csv")})
     assert r.status_code == 400 and "unknown columns" in r.text
 
 
 def test_upload_walmart_list_starts_a_run(client, launcher, s, tmp_path):
-    add_item(s, ItemIn(name="Raspberries", amazon_asin="B00EXAMPL1", walmart_item_id="10543665",
-                       amazon_size=D(12), walmart_size=D(12), size_unit="oz"))
-    add_item(s, ItemIn(name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
-                       amazon_size=D(1), walmart_size=D(1), size_unit="oz"))
+    add_pair(s, name="Raspberries", amazon_asin="B00EXAMPL1", walmart_item_id="10543665",
+             amazon_size=D(12), walmart_size=D(12), size_unit="oz")
+    add_pair(s, name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
+             amazon_size=D(1), walmart_size=D(1), size_unit="oz")
     assert "Upload Walmart List and Run" in client.get("/").text
     data = (FIXTURES / "Walmart-List-2026-12-07.tsv").read_bytes()
     r = client.post("/runs/upload-walmart", data={"store": ""},
                     files={"file": ("Walmart-List-2026-12-07.tsv", data, "text/tab-separated-values")})
     assert r.status_code == 200 and "Read 63 items" in r.text and "Amazon only" in r.text
-    assert "1 of your 2 tracked items are not in the file" in r.text and "Not listed" in r.text
+    assert "1 of your 2 tracked Walmart listings are not in the file" in r.text and "Not listed" in r.text
     assert launcher.runs == [None]
     saved = launcher.walmart_file
     assert saved.parent == tmp_path / "data" / "uploads" and saved.read_bytes() == data
@@ -259,7 +280,8 @@ def test_ignore_needs_attention_notes(client, s, settings):
     assert "size not understood: &#39;Bite&#39;" in r.text and "page unit oz differs" in r.text
     assert "out of stock on the Walmart list" not in r.text  # unavailable, not a problem
 
-    note = _json.dumps([item.id, "amazon", "size not understood: 'Bite'"])
+    a = opt(item, "amazon")
+    note = _json.dumps([a.id, "size not understood: 'Bite'"])
     r = client.post("/attention/ignore", data={"note": [note], "back": f"/?run={run.id}"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/?run={run.id}"
     client.post("/attention/ignore", data={"note": [note]})  # ignoring twice is harmless
@@ -268,7 +290,7 @@ def test_ignore_needs_attention_notes(client, s, settings):
 
     r = client.get(f"/items/{item.id}")
     assert "Ignored notes" in r.text and "Show again" in r.text
-    client.post(f"/items/{item.id}/unignore", data={"store": "amazon", "message": "size not understood: 'Bite'"})
+    client.post(f"/items/{item.id}/unignore", data={"option_id": a.id, "message": "size not understood: 'Bite'"})
     assert "Ignored notes" not in client.get(f"/items/{item.id}").text
     assert "size not understood: &#39;Bite&#39;" in client.get("/").text
 
@@ -277,8 +299,55 @@ def test_ignore_rejects_bad_input(client, s):
     import json as _json
     milk(s)
     assert client.post("/attention/ignore", data={"note": ["nope"]}).status_code == 400
-    assert client.post("/attention/ignore", data={"note": [_json.dumps([1, "target", "x"])]}).status_code == 400
-    assert client.post("/attention/ignore", data={"note": [_json.dumps([99, "amazon", "x"])]}).status_code == 404
-    r = client.post("/attention/ignore", data={"note": [_json.dumps([1, "amazon", "x"])], "back": "//evil.example"},
+    assert client.post("/attention/ignore", data={"note": [_json.dumps([1, "amazon", "x"])]}).status_code == 400
+    assert client.post("/attention/ignore", data={"note": [_json.dumps([1, ""])]}).status_code == 400
+    assert client.post("/attention/ignore", data={"note": [_json.dumps([99, "x"])]}).status_code == 404
+    r = client.post("/attention/ignore", data={"note": [_json.dumps([1, "x"])], "back": "//evil.example"},
                     follow_redirects=False)
     assert r.headers["location"] == "/"
+
+
+def test_item_page_listing_forms(client, s):
+    item = milk(s)
+    r = client.post(f"/items/{item.id}/options", data={"store": "walmart", "listing": "https://www.walmart.com/ip/x/222",
+                                                      "size": "64", "qty": "1", "role": "other"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/items/{item.id}#options"
+    s.expire_all()
+    half = next(o for o in s.get(Product, item.id).options if o.listing_id == "222")
+    assert half.role == "other" and half.size == D(64)
+    page = client.get(f"/items/{item.id}").text
+    assert "Store listings" in page and "222" in page
+
+    # a listing used elsewhere is refused with the reason
+    other = add_pair(s, name="Bread", amazon_asin="B00EXAMPL2", walmart_item_id="333")
+    r = client.post(f"/items/{other.id}/options", data={"store": "walmart", "listing": "222", "size": "1"})
+    assert r.status_code == 200 and "already used by item 1" in r.text
+
+    # make the half gallon preferred: the gallon becomes an other size
+    client.post(f"/options/{half.id}/edit", data={"size": "64", "qty": "2", "role": "preferred", "active": "1"})
+    s.expire_all()
+    p = s.get(Product, item.id)
+    assert p.preferred("walmart").id == half.id and p.preferred("walmart").qty == 2
+    assert s.get(Option, opt(item, "walmart", role="other").id).listing_id == "111"
+    r = client.post(f"/options/{half.id}/edit", data={"size": "-3", "qty": "1", "role": "other", "active": "1"})
+    assert "Not saved" in r.text
+
+    half_id = half.id
+    assert client.post(f"/options/{half_id}/delete", data={}).status_code == 400
+    client.post(f"/options/{half_id}/delete", data={"confirm": "delete"})
+    s.expire_all()
+    assert s.get(Option, half_id) is None
+    assert client.post("/options/999/edit", data={"size": "1"}).status_code == 404
+
+
+def test_review_shows_size_suggestion(client, s, settings):
+    item = add_pair(s, name="Frozen Berries", amazon_asin="B0BERRY016", walmart_item_id="16", amazon_size=D(16),
+                    walmart_size=D(16), size_unit="oz", others=[("amazon", "B0BERRY048", D(48))])
+    run = make_run(s)
+    obs(s, run, item, "amazon", "4.00")
+    obs(s, run, item, "walmart", "4.50")
+    obs(s, run, item, "amazon", "8.00", option=opt(item, "amazon", role="other"))
+    evaluate_runs(s, settings)
+    r = client.get("/")
+    assert "Larger size: Amazon 48 oz, 33% cheaper per oz, +$4.00" in flat(r.text)
+    assert "Amazon 48 oz (other size)" in r.text

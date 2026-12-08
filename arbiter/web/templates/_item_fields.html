@@ -1,26 +1,10 @@
-{# Item fields shared by the Add and Edit forms. Needs `values` (dict). #}
+{# Item (product) fields shared by the Add and Edit forms. Needs `values` (dict); `editing` shows the thresholds. #}
 <label for="f-name">Name</label>
 <input type="text" id="f-name" name="name" value="{{ values.get('name') or '' }}" required>
 
 <div class="grid2">
   <div>
-    <label for="f-asin">Amazon ASIN or URL</label>
-    <input type="text" id="f-asin" name="amazon_asin" value="{{ values.get('amazon_asin') or '' }}" required>
-  </div>
-  <div>
-    <label for="f-wid">Walmart item ID or URL</label>
-    <input type="text" id="f-wid" name="walmart_item_id" value="{{ values.get('walmart_item_id') or '' }}" required>
-  </div>
-  <div>
-    <label for="f-asize">Amazon size</label>
-    <input type="text" id="f-asize" name="amazon_size" value="{{ values.get('amazon_size')|num if values.get('amazon_size') not in (none, '') else '' }}" inputmode="decimal" required>
-  </div>
-  <div>
-    <label for="f-wsize">Walmart size</label>
-    <input type="text" id="f-wsize" name="walmart_size" value="{{ values.get('walmart_size')|num if values.get('walmart_size') not in (none, '') else '' }}" inputmode="decimal" required>
-  </div>
-  <div>
-    <label for="f-unit">Unit (both sizes)</label>
+    <label for="f-unit">Unit (every size of this item)</label>
     {% set u = values.get('size_unit') or '' %}
     <select id="f-unit" name="size_unit" required>
       <option value="" {% if not u %}selected{% endif %}>Choose…</option>
@@ -30,13 +14,23 @@
     </select>
   </div>
   <div>
-    <label for="f-qty">Default quantity</label>
-    <input type="number" id="f-qty" name="default_qty" min="1" value="{{ values.get('default_qty') or 1 }}" required>
+    <label for="f-cat">Category <span class="muted">(optional)</span></label>
+    <input type="text" id="f-cat" name="category" value="{{ values.get('category') or '' }}">
   </div>
+  {% if editing %}
+  <div>
+    <label for="f-larger">Suggest a larger size at <span class="muted">(blank: default {{ defaults.suggest_larger_threshold|pct(0) }})</span></label>
+    <input type="text" id="f-larger" name="suggest_larger_threshold" placeholder="e.g. 25%"
+           value="{{ values.get('suggest_larger_threshold')|pct(0) if values.get('suggest_larger_threshold') not in (none, '') and values.get('suggest_larger_threshold') is not string else values.get('suggest_larger_threshold') or '' }}">
+  </div>
+  <div>
+    <label for="f-smaller">Suggest a smaller size at <span class="muted">(blank: default {{ defaults.suggest_smaller_threshold|pct(0) }})</span></label>
+    <input type="text" id="f-smaller" name="suggest_smaller_threshold" placeholder="e.g. 0%"
+           value="{{ values.get('suggest_smaller_threshold')|pct(0) if values.get('suggest_smaller_threshold') not in (none, '') and values.get('suggest_smaller_threshold') is not string else values.get('suggest_smaller_threshold') or '' }}">
+  </div>
+  {% endif %}
 </div>
 <p class="small muted">Sizes in the base unit: weight in ounces (1 lb = 16 oz), liquid in fluid ounces, multipacks as the total count.</p>
 
-<label for="f-cat">Category <span class="muted">(optional)</span></label>
-<input type="text" id="f-cat" name="category" value="{{ values.get('category') or '' }}">
 <label for="f-notes">Notes <span class="muted">(optional)</span></label>
 <textarea id="f-notes" name="notes" rows="2">{{ values.get('notes') or '' }}</textarea>

@@ -41,6 +41,10 @@ web:
 sanity:
   max_price_jump: 0.50   # flag changes over 50% since last run
 
+sizes:
+  suggest_larger_threshold: 0.25   # suggest a larger size when it is this much cheaper per unit
+  suggest_smaller_threshold: 0.0   # suggest a smaller size when it is the same or cheaper per unit
+
 walmart:
   # One Walmart List holding every tracked item; prices are read from this single page.
   # Add each new item to this list on walmart.com as well as to the app's catalog.

@@ -10,8 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arbiter.config import Settings
-from arbiter.db.models import Evaluation, IgnoredWarning, Item, Observation, Run
-from arbiter.evaluate import FINISHED, amazon_cart_offer, amazon_offer, walmart_offer
+from arbiter.db.models import Evaluation, IgnoredWarning, Observation, Option, Product, Run
+from arbiter.evaluate import FINISHED, amazon_cart_offer, amazon_offer, cart_unit, walmart_offer
 from arbiter.pricing.history import is_all_time_low
 from arbiter.pricing.net import amazon_net, walmart_net
 from arbiter.pricing.tiers import preselected, review_sort_key
@@ -41,7 +41,10 @@ def warnings_of(obs: Observation | None) -> list[str]:
 
 @dataclass
 class StoreCell:
+    """One store's preferred option of an item, as read in the run."""
+
     checked: bool
+    option: Option | None = None  # None: the item has no preferred listing at this store
     available: bool = False
     net: Decimal | None = None  # after coupons / S&S / Walmart Cash, before cashback
     cart_price: Decimal | None = None  # what one unit adds to the cart subtotal
@@ -50,12 +53,37 @@ class StoreCell:
     unit_cents: Decimal | None = None
     url: str = ""
     notes: list[str] = field(default_factory=list)
-    status: str = ""  # "", "not checked", "blocked", "signed out", "not available", "failed"
+    status: str = ""  # "", "not sold there", "not checked", "blocked", "signed out", "not available", "failed"
+
+
+@dataclass
+class Choice:
+    """An option the row can be switched to (any size with a cart price in this run)."""
+
+    option: Option
+    cart_price: Decimal  # one unit, after coupons / Walmart Cash
+    unit_cents: Decimal  # after cashback, cart purchase
+    unit: str
+
+    @property
+    def label(self) -> str:
+        size = f"{self.option.size.normalize():f} {self.unit}"
+        return f"{self.option.store.title()} {size}" + ("" if self.option.role == "preferred" else " (other size)")
+
+
+@dataclass
+class SizeTip:
+    """A size suggestion shown on the row (spec: Size options)."""
+
+    choice: Choice
+    discount: Decimal  # how much cheaper per unit than the winner
+    extra_cost: Decimal | None  # this option's price minus the winner's, at each one's quantity
+    larger: bool
 
 
 @dataclass
 class Row:
-    item: Item
+    item: Product
     amazon: StoreCell
     walmart: StoreCell
     winner: str | None
@@ -67,6 +95,9 @@ class Row:
     all_time_low: bool
     approve: bool
     qty: int
+    choices: list[Choice] = field(default_factory=list)
+    chosen: int | None = None  # option id selected by default (the preferred winner)
+    tips: list[SizeTip] = field(default_factory=list)
 
     @property
     def sns(self) -> bool:
@@ -82,15 +113,24 @@ class Row:
         return HIST_LABEL.get(self.hist_tier or "", "")
 
     @property
+    def other_sizes(self) -> list[Choice]:
+        """Other sizes with a price today (named when the preferred sizes are not available)."""
+        return [c for c in self.choices if c.option.role != "preferred"]
+
+    @property
     def sort_key(self):
         return review_sort_key(self.cross_tier, self.hist_tier, self.edge)
 
 
 @dataclass
 class Attention:
-    item: Item
-    store: str
+    item: Product
+    option: Option
     message: str
+
+    @property
+    def store(self) -> str:
+        return self.option.store
 
 
 @dataclass
@@ -114,9 +154,10 @@ def latest_run(session: Session) -> Run | None:
     ).first()
 
 
-def product_urls(selectors: dict, item: Item) -> tuple[str, str]:
-    return (selectors["amazon"]["product_url"].format(asin=item.amazon_asin),
-            selectors["walmart"]["product_url"].format(item_id=item.walmart_item_id))
+def product_url(selectors: dict, option: Option) -> str:
+    if option.store == "amazon":
+        return selectors["amazon"]["product_url"].format(asin=option.listing_id)
+    return selectors["walmart"]["product_url"].format(item_id=option.listing_id)
 
 
 def _store_status(obs: Observation | None) -> str:
@@ -133,8 +174,15 @@ def _store_status(obs: Observation | None) -> str:
     return "not available"
 
 
-def amazon_cell(item: Item, obs: Observation | None, unit_cents: Decimal | None, url: str) -> StoreCell:
-    c = StoreCell(obs is not None, bool(obs and obs.available), size=item.amazon_size,
+def _no_listing(item: Product) -> StoreCell:
+    return StoreCell(True, None, unit=UNIT_LABEL[item.size_unit], status="not sold there")
+
+
+def amazon_cell(item: Product, option: Option | None, obs: Observation | None, unit_cents: Decimal | None,
+                url: str) -> StoreCell:
+    if option is None:
+        return _no_listing(item)
+    c = StoreCell(obs is not None, option, bool(obs and obs.available), size=option.size,
                   unit=UNIT_LABEL[item.size_unit], unit_cents=unit_cents, url=url, status=_store_status(obs))
     net = amazon_net(amazon_offer(obs))
     cart = amazon_net(amazon_cart_offer(obs))
@@ -152,8 +200,11 @@ def amazon_cell(item: Item, obs: Observation | None, unit_cents: Decimal | None,
     return c
 
 
-def walmart_cell(item: Item, obs: Observation | None, unit_cents: Decimal | None, url: str) -> StoreCell:
-    c = StoreCell(obs is not None, bool(obs and obs.available), size=item.walmart_size,
+def walmart_cell(item: Product, option: Option | None, obs: Observation | None, unit_cents: Decimal | None,
+                 url: str) -> StoreCell:
+    if option is None:
+        return _no_listing(item)
+    c = StoreCell(obs is not None, option, bool(obs and obs.available), size=option.size,
                   unit=UNIT_LABEL[item.size_unit], unit_cents=unit_cents, url=url, status=_store_status(obs))
     net = walmart_net(walmart_offer(obs))
     c.net = c.cart_price = net.amount if net else None
@@ -167,20 +218,41 @@ def walmart_cell(item: Item, obs: Observation | None, unit_cents: Decimal | None
     return c
 
 
-def _previous_obs(session: Session, run: Run, item_id: int, store: str) -> Observation | None:
+def cart_price(option: Option, obs: Observation | None) -> Decimal | None:
+    """One unit's price in the cart (no Subscribe & Save), after coupons and Walmart Cash."""
+    if obs is None or not obs.available:
+        return None
+    net = amazon_net(amazon_cart_offer(obs)) if option.store == "amazon" else walmart_net(walmart_offer(obs))
+    return net.amount if net else None
+
+
+def choices_for(item: Product, obs_by_option: dict[int, Observation], settings: Settings) -> list[Choice]:
+    out: list[Choice] = []
+    for o in item.options:
+        if not o.active:
+            continue
+        ob = obs_by_option.get(o.id)
+        price = cart_price(o, ob)
+        unit = cart_unit(o, ob, settings, item.size_unit)
+        if price is not None and unit is not None:
+            out.append(Choice(o, price, unit, UNIT_LABEL[item.size_unit]))
+    return out
+
+
+def _previous_obs(session: Session, run: Run, option_id: int) -> Observation | None:
     return session.scalars(
         select(Observation).join(Run, Run.id == Observation.run_id)
-        .where(Observation.item_id == item_id, Observation.store == store, Observation.available.is_(True),
+        .where(Observation.option_id == option_id, Observation.available.is_(True),
                Run.started_at < run.started_at)
         .order_by(Run.started_at.desc()).limit(1)
     ).first()
 
 
-def _all_past_units(session: Session, run: Run, item_id: int) -> list[Decimal]:
+def _all_past_units(session: Session, run: Run, product_id: int) -> list[Decimal]:
     rows = session.execute(
         select(Evaluation.amazon_effective_unit, Evaluation.walmart_effective_unit)
         .join(Run, Run.id == Evaluation.run_id)
-        .where(Evaluation.item_id == item_id, Run.started_at < run.started_at)
+        .where(Evaluation.product_id == product_id, Run.started_at < run.started_at)
     ).all()
     return [u for pair in rows for u in pair if u is not None]
 
@@ -193,11 +265,24 @@ def price_jump(prev: Decimal | None, now: Decimal | None, limit: Decimal) -> Dec
     return change if abs(change) > limit else None
 
 
+def _net_of(option: Option, obs: Observation | None) -> Decimal | None:
+    net = amazon_net(amazon_offer(obs)) if option.store == "amazon" else walmart_net(walmart_offer(obs))
+    return net.amount if net else None
+
+
 def build_review(session: Session, run: Run, settings: Settings, selectors: dict) -> Review:
-    evals = {e.item_id: e for e in session.scalars(select(Evaluation).where(Evaluation.run_id == run.id))}
-    obs: dict[int, dict[str, Observation]] = {}
-    for o in session.scalars(select(Observation).where(Observation.run_id == run.id)):
-        obs.setdefault(o.item_id, {})[o.store] = o
+    evals = {e.product_id: e for e in session.scalars(select(Evaluation).where(Evaluation.run_id == run.id))}
+    obs_by_option: dict[int, Observation] = {}
+    products: dict[int, Product] = {}
+    for o, opt in session.execute(
+        select(Observation, Option).join(Option, Option.id == Observation.option_id)
+        .where(Observation.run_id == run.id).order_by(Observation.id)
+    ):
+        obs_by_option.setdefault(o.option_id, o)
+        products.setdefault(opt.product_id, opt.product)
+    for pid in evals:
+        if pid not in products:
+            products[pid] = session.get(Product, pid)
 
     rows: list[Row] = []
     attention: list[Attention] = []
@@ -205,48 +290,67 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
     hidden = 0
     blocked: set[str] = set()
     signed_out: set[str] = set()
-    for item_id in sorted(set(evals) | set(obs)):
-        item = session.get(Item, item_id)
-        ev = evals.get(item_id)
-        a_url, w_url = product_urls(selectors, item)
-        a_obs, w_obs = obs.get(item_id, {}).get("amazon"), obs.get(item_id, {}).get("walmart")
-        a = amazon_cell(item, a_obs, ev.amazon_effective_unit if ev else None, a_url)
-        w = walmart_cell(item, w_obs, ev.walmart_effective_unit if ev else None, w_url)
+    for pid in sorted(products):
+        item = products[pid]
+        ev = evals.get(pid)
+        a_opt, w_opt = item.preferred("amazon"), item.preferred("walmart")
+        a_obs = obs_by_option.get(a_opt.id) if a_opt else None
+        w_obs = obs_by_option.get(w_opt.id) if w_opt else None
+        a = amazon_cell(item, a_opt, a_obs, ev.amazon_effective_unit if ev else None,
+                        product_url(selectors, a_opt) if a_opt else "")
+        w = walmart_cell(item, w_opt, w_obs, ev.walmart_effective_unit if ev else None,
+                         product_url(selectors, w_opt) if w_opt else "")
         winner = ev.winner if ev else None
+        winner_opt = (a_opt if winner == "amazon" else w_opt) if winner else None
         winner_unit = (ev.amazon_effective_unit if winner == "amazon" else ev.walmart_effective_unit) if winner else None
+        choices = choices_for(item, obs_by_option, settings)
         row = Row(
             item=item, amazon=a, walmart=w, winner=winner, channel=ev.winner_channel if ev else None,
             edge=ev.edge_pct if ev else None, cross_tier=ev.cross_tier if ev else None,
             hist_tier=ev.hist_tier if ev else None, hist_n=ev.hist_n if ev else None,
-            all_time_low=winner_unit is not None and is_all_time_low(winner_unit, _all_past_units(session, run, item_id)),
-            approve=False, qty=item.default_qty,
+            all_time_low=winner_unit is not None and is_all_time_low(winner_unit, _all_past_units(session, run, pid)),
+            approve=False, qty=winner_opt.qty if winner_opt else 1, choices=choices,
+            chosen=winner_opt.id if winner_opt else None,
         )
         row.approve = winner is not None and not row.sns and preselected(row.cross_tier, settings.tiers)
+        if ev is not None and winner_opt is not None:
+            by_id = {c.option.id: c for c in choices}
+            winner_price = by_id[winner_opt.id].cart_price if winner_opt.id in by_id else None
+            for oid, pct_, larger in ((ev.suggest_larger_option_id, ev.suggest_larger_pct, True),
+                                      (ev.suggest_smaller_option_id, ev.suggest_smaller_pct, False)):
+                if oid is not None and oid in by_id:
+                    c = by_id[oid]
+                    extra = (c.cart_price * c.option.qty - winner_price * winner_opt.qty) if winner_price is not None else None
+                    row.tips.append(SizeTip(c, pct_, extra, larger))
         rows.append(row)
 
-        for store, o, cell in (("amazon", a_obs, a), ("walmart", w_obs, w)):
+        for cell in (a, w):
             if cell.status == "blocked":
-                blocked.add(store)
+                blocked.add(cell.option.store)
             elif cell.status == "signed out":
-                signed_out.add(store)
+                signed_out.add(cell.option.store)
+        for opt in item.options:
+            o = obs_by_option.get(opt.id)
+            if o is None:
+                continue
             for msg in warnings_of(o):
                 if msg.startswith(NOT_ATTENTION):
                     continue
-                if (item_id, store, msg) in ignored:
+                if (opt.id, msg) in ignored:
                     hidden += 1
                 else:
-                    attention.append(Attention(item, store, msg))
-            prev = _previous_obs(session, run, item_id, store) if cell.available else None
+                    attention.append(Attention(item, opt, msg))
+            prev = _previous_obs(session, run, opt.id) if o.available else None
             if prev is not None:
-                prev_net = (amazon_net(amazon_offer(prev)) if store == "amazon" else walmart_net(walmart_offer(prev)))
-                jump = price_jump(prev_net.amount if prev_net else None, cell.net, settings.sanity.max_price_jump)
+                prev_net, now_net = _net_of(opt, prev), _net_of(opt, o)
+                jump = price_jump(prev_net, now_net, settings.sanity.max_price_jump)
                 if jump is not None:
                     msg = (f"price changed {jump * 100:+.0f}% since the last run "
-                           f"(${prev_net.amount:.2f} to ${cell.net:.2f}): check it is the right listing")
-                    if (item_id, store, msg) in ignored:
+                           f"(${prev_net:.2f} to ${now_net:.2f}): check it is the right listing")
+                    if (opt.id, msg) in ignored:
                         hidden += 1
                     else:
-                        attention.append(Attention(item, store, msg))
+                        attention.append(Attention(item, opt, msg))
 
     rows.sort(key=lambda r: r.sort_key)
     return Review(
@@ -264,10 +368,11 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
     )
 
 
-def ignored_keys(session: Session, item_id: int | None = None) -> set[tuple[int, str, str]]:
-    q = select(IgnoredWarning.item_id, IgnoredWarning.store, IgnoredWarning.message)
-    if item_id is not None:
-        q = q.where(IgnoredWarning.item_id == item_id)
+def ignored_keys(session: Session, product_id: int | None = None) -> set[tuple[int, str]]:
+    """(option_id, message) of every ignored note, or of one item's options."""
+    q = select(IgnoredWarning.option_id, IgnoredWarning.message)
+    if product_id is not None:
+        q = q.join(Option, Option.id == IgnoredWarning.option_id).where(Option.product_id == product_id)
     return {tuple(r) for r in session.execute(q)}
 
 
@@ -294,7 +399,7 @@ class Progress:
 
 
 def run_progress(session: Session, run: Run, log_path) -> Progress:
-    """Store being read and items done there, from the run log and the saved observations."""
+    """Store being read and listings done there, from the run log and the saved observations."""
     total, store = 0, None
     try:
         with open(log_path, encoding="utf-8") as f:
@@ -304,6 +409,7 @@ def run_progress(session: Session, run: Run, log_path) -> Progress:
                     total = len(rec.get("items", []))
                 elif rec.get("event") == "store_started":
                     store = rec.get("store")
+                    total = rec.get("total", total)
     except (OSError, ValueError):
         pass
     done = 0

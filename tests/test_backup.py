@@ -4,21 +4,21 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from arbiter.backup import backup_before_run
-from arbiter.items import ItemIn, add_item
-from tests.conftest import D
+from tests.conftest import D, add_pair
 
 
 def test_backup_copies_db_and_items_csv(session, db_path):
-    add_item(session, ItemIn(name="Milk", amazon_asin="B00EXAMPL1", walmart_item_id="111",
-                             amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz"))
+    add_pair(session, name="Milk", amazon_asin="B00EXAMPL1", walmart_item_id="111",
+             amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz")
     dest = backup_before_run(db_path)
     assert dest.parent == db_path.parent / "backups" and dest.name.startswith("before-run-")
     c = sqlite3.connect(dest)
     assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert c.execute("SELECT name, amazon_asin, walmart_item_id FROM items").fetchall() == [("Milk", "B00EXAMPL1", "111")]
+    assert c.execute("SELECT p.name, o.store, o.listing_id FROM products p JOIN options o ON o.product_id = p.id "
+                     "ORDER BY o.store").fetchall() == [("Milk", "amazon", "B00EXAMPL1"), ("Milk", "walmart", "111")]
     c.close()
     rows = list(csv.DictReader(dest.with_suffix(".csv").open(encoding="utf-8")))
-    assert [(r["name"], r["walmart_item_id"]) for r in rows] == [("Milk", "111")]
+    assert [(r["name"], r["store"], r["listing_id"]) for r in rows] == [("Milk", "amazon", "B00EXAMPL1"), ("Milk", "walmart", "111")]
 
 
 def test_keeps_newest_and_never_touches_manual_backups(session, db_path):

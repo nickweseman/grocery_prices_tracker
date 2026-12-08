@@ -123,6 +123,14 @@ class Sanity(_Section):
     _dec = field_validator("*", mode="before")(_to_decimal)
 
 
+class Sizes(_Section):
+    # Suggest another size of an item when it is this much cheaper per unit than the preferred
+    # winner: a larger size only when clearly cheaper, a smaller one when the same or cheaper.
+    suggest_larger_threshold: Fraction = Decimal("0.25")
+    suggest_smaller_threshold: Fraction = Decimal("0")
+    _dec = field_validator("*", mode="before")(_to_decimal)
+
+
 class Walmart(_Section):
     # One Walmart List holding every tracked item. When set, Walmart prices are read from
     # this single page instead of one product page per item (which Walmart's bot check blocks).
@@ -139,6 +147,7 @@ class Settings(_Section):
     schedule: Schedule = Schedule()
     web: Web = Web()
     sanity: Sanity = Sanity()
+    sizes: Sizes = Sizes()
     walmart: Walmart = Walmart()
 
 

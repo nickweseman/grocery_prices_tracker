@@ -46,7 +46,7 @@ Walmart is read locally too rather than through an AI connector: one pipeline is
 
 ## Data model and item catalog
 
-The catalog is a list of explicit item pairs, each tying one Amazon ASIN to one Walmart item ID; nothing is ever matched by product name. All data lives in one SQLite file, `data/arbiter.db`, accessed through SQLAlchemy with Alembic migrations.
+The catalog is a list of products, each with explicit store listings (options) the user chose; nothing is ever matched by product name. A product has at most one preferred option per store and may have other sizes the app suggests but never picks on its own (see Size options, approved 2026-12-08 as Phase 3.5). Each store listing belongs to exactly one product. The pages and this spec call a product an "item". All data lives in one SQLite file, `data/arbiter.db`, accessed through SQLAlchemy with Alembic migrations.
 
 Backups (approved 2026-12-07): before each run, `arbiter run` copies the database to `data/backups/before-run-<timestamp>.db` (SQLite backup API, safe while the web app is open) and writes the items as `.csv` beside it. It keeps the newest 30 pairs and never deletes other files in that folder. If the backup fails, the run goes ahead with a warning, since a run only adds prices. The item catalog is also committed to the repo as `catalog/items.csv` (a public export the user chose to keep in git); refresh it with `arbiter items export catalog/items.csv`.
 
@@ -54,29 +54,73 @@ Backups (approved 2026-12-07): before each run, `arbiter run` copies the databas
 
 | Table | Purpose | Key columns |
 | --- | --- | --- |
-| `items` | One row per tracked product pair | `id`, `name`, `category`, `active` (bool), `amazon_asin`, `walmart_item_id`, `amazon_size`, `walmart_size`, `size_unit` (`oz`, `fl_oz`, `count`), `default_qty`, `notes`, `created_at` |
+| `products` | One row per thing the user buys | `id`, `name`, `category`, `active` (bool), `size_unit` (`oz`, `fl_oz`, `count`), `suggest_larger_threshold`, `suggest_smaller_threshold` (nullable; config defaults when empty), `notes`, `created_at` |
+| `options` | One listing at one store for a product | `id`, `product_id`, `store`, `listing_id` (ASIN or Walmart item ID; unique per store), `size` (in the product's `size_unit`), `qty`, `role` (`preferred` or `other`), `active` (bool), `created_at` |
 | `runs` | One row per job run | `id`, `started_at`, `finished_at`, `trigger` (`schedule` or `manual`), `status`, `error_summary` |
-| `observations` | Every price seen, never overwritten | `id`, `run_id`, `item_id`, `store`, `available` (bool), `list_price`, `sns_price`, `coupon_type` (`pct`, `amount`, none), `coupon_value` (`pct` stored as a fraction: 0.15 = 15%), `coupon_applies_to_sns` (bool, Amazon only: the page shows the coupon also applies to the S&S price), `walmart_cash`, `sold_by`, `raw_size_text`, `scraped_at`, `parse_warnings` |
-| `evaluations` | Derived result per item per run | `run_id`, `item_id`, `amazon_effective_unit`, `walmart_effective_unit`, `winner`, `winner_channel` (`cart` or `sns`), `edge_pct`, `cross_tier`, `hist_percentile`, `hist_tier`, `hist_n` |
-| `cart_plans` | What the user approved and where it went | `run_id`, `item_id`, `store`, `qty`, `source` (`approved` or `filler`), `added_ok`, `added_at`, `error` |
-| `ignored_warnings` | "Needs attention" notes the user ignored (added 2026-12-07) | `item_id`, `store`, `message`, `created_at` |
+| `observations` | Every price seen, never overwritten | `id`, `run_id`, `option_id`, `store` (copied from the option), `available` (bool), `list_price`, `sns_price`, `coupon_type` (`pct`, `amount`, none), `coupon_value` (`pct` stored as a fraction: 0.15 = 15%), `coupon_applies_to_sns` (bool, Amazon only: the page shows the coupon also applies to the S&S price), `walmart_cash`, `sold_by`, `raw_size_text`, `scraped_at`, `parse_warnings` |
+| `evaluations` | Derived result per product per run | `run_id`, `product_id`, `amazon_option_id`, `walmart_option_id` (the preferred options compared), `amazon_effective_unit`, `walmart_effective_unit`, `winner`, `winner_channel` (`cart` or `sns`), `edge_pct`, `cross_tier`, `suggest_larger_option_id`, `suggest_larger_pct`, `suggest_smaller_option_id`, `suggest_smaller_pct` (nullable: no suggestion), `hist_percentile`, `hist_tier`, `hist_n` |
+| `cart_plans` | What the user approved and where it went | `run_id`, `option_id`, `store` (copied from the option), `qty`, `source` (`approved` or `filler`), `added_ok`, `added_at`, `error` |
+| `ignored_warnings` | "Needs attention" notes the user ignored (added 2026-12-07) | `option_id`, `message`, `created_at` |
 
-Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. Each item has one `size_unit` for both listings, and the user enters both sizes in that unit when adding the item. Comparisons always use the catalog sizes the user confirmed. When a run reads a size or unit from a page that differs from the catalog, the item is still compared and the difference is listed under "Needs attention" (approved 2026-12-07: product titles often mention both a count and a weight, so excluding such items would drop good comparisons).
+Sizes are stored in a base unit: weight in ounces, liquid in fluid ounces, multipacks as total count. Each product has one `size_unit` for all its options, and the user enters every option's size in that unit. Comparisons always use the catalog sizes the user confirmed. When a run reads a size or unit from a page that differs from the catalog, the item is still compared and the difference is listed under "Needs attention" (approved 2026-12-07: product titles often mention both a count and a weight, so excluding such items would drop good comparisons).
 
-`evaluations` is keyed by (`run_id`, `item_id`), `cart_plans` by (`run_id`, `item_id`, `store`) and `ignored_warnings` by (`item_id`, `store`, `message`); none has a separate `id` column. Money, sizes and rates are stored as exact decimals.
+`evaluations` is keyed by (`run_id`, `product_id`), `cart_plans` by (`run_id`, `option_id`) and `ignored_warnings` by (`option_id`, `message`); none has a separate `id` column. A run's cart plan holds at most one option per product. Money, sizes and rates are stored as exact decimals.
 
 **Adding and editing items**
 
-- The Items page has an Add form: paste an Amazon URL or ASIN and a Walmart URL or item ID. The app extracts the IDs from URLs, reads the Amazon product page once, and pre-fills the name, Amazon size and current Amazon price. Walmart is not opened: the user types the Walmart size, and the next run checks it against the Walmart List (approved 2026-12-07: Walmart's bot check blocks the automated browser even on the list page). Details can also be entered entirely by hand.
+- The Items page has an Add form: item name and size unit, then the preferred Amazon URL or ASIN and the preferred Walmart URL or item ID, and optionally other sizes at either store. The app extracts the IDs from URLs, reads each Amazon product page once, and pre-fills the name, Amazon sizes and current Amazon prices. Walmart is not opened: the user types the Walmart sizes, and the next run checks them against the Walmart List (approved 2026-12-07: Walmart's bot check blocks the automated browser even on the list page). Details can also be entered entirely by hand.
+- An item may have a preferred option at only one store; the other store then shows "not sold there" and the item compares as "only option".
+- Options can be added to, switched between preferred and other, or removed from an existing item at any time, on the item's page (`arbiter items option-add`, `option-edit`, `option-remove` on the command line). The size of a listing added there is typed by hand; nothing is fetched. Making a listing preferred turns the store's previous preferred listing into an other size. A listing already used by another item is refused, naming that item; an item's last listing cannot be removed (delete the item instead).
 - The user confirms or corrects the parsed sizes before saving; sizes are never trusted silently.
-- Items can be deactivated (kept with their history) or deleted (history removed after a confirm).
-- Import and export as CSV with the same columns as `items`, so the one-time setup from the Walmart Reorder tab can be done in a spreadsheet.
+- Items and options can be deactivated (kept with their history) or deleted (history removed after a confirm).
+- Import and export as CSV, one row per option with its item's fields (`product_id`, `name`, `category`, `active`, `size_unit`, `suggest_larger_threshold`, `suggest_smaller_threshold`, `notes`, `option_id`, `store`, `listing_id`, `size`, `qty`, `role`, `option_active`), so the catalog can be edited in a spreadsheet. On import, rows with the same `product_id` (or, for new items, the same name) form one item.
 
 **One-time seeding**
 
 The user exports or copies the Walmart Reorder list, finds the matching Amazon ASIN for each, and imports the CSV. Expected size: up to roughly 40 items.
 
-Every tracked item must also be on the user's Walmart List (see Price collection); an item missing from the list is recorded as "not on the Walmart list" for that run.
+Every active Walmart option, other sizes included, must also be on the user's Walmart List (see Price collection); an option missing from the list is recorded as "not on the Walmart list" for that run.
+
+## Size options
+
+Approved 2026-12-08 (Phase 3.5). Each item is compared and bought at its preferred size: the size the user usually buys, which may be the smaller or the larger one (sweet potatoes: one each at Walmart; ham: the 16 oz). Other sizes are tracked so the review screen can suggest one, but the app never switches size on its own. A larger size is suggested only when it is clearly cheaper per unit; a smaller size whenever it costs the same or less per unit, since buying less at no extra cost per unit is never worse.
+
+**Example: frozen blueberries**
+
+| Option | Store | Size | Role |
+| --- | --- | --- | --- |
+| A | Amazon | 16 oz | preferred |
+| B | Walmart | 16 oz | preferred |
+| C | Amazon | 48 oz | other |
+| D | Walmart | 40 oz | other |
+| E | Walmart | 48 oz | other |
+
+**How a row is decided**
+
+1. Every option read in the run gets its effective unit price by the pricing math below, using its own size.
+2. Winner, edge and cross-store tier come from the preferred options only (A against B), exactly as in Pricing math.
+3. Suggestions, from the available other-size options at either store, each compared with the preferred winner. Discount = 1 − (option's unit price ÷ winner's unit price).
+   - Larger size (option size above the winner's): take the cheapest per unit; suggest it when the discount is at least `sizes.suggest_larger_threshold` (default 25%), for example "Larger size: Amazon 48 oz, 29% cheaper per oz, +$5.10".
+   - Smaller or equal size: take the cheapest per unit; suggest it when the discount is at least `sizes.suggest_smaller_threshold` (default 0%, so the same or cheaper per unit), for example "Smaller size: Walmart 9 oz, 3% cheaper per oz, −$2.40".
+   - A row can show one suggestion of each kind. Both thresholds can be overridden per item. The cost difference is the option's price minus the winner's, at each one's own quantity.
+4. The row still approves the preferred winner. The user can switch the row to any available option of the item (a suggested one or any other); the cart then gets that option at its own `qty`, and never two options of one item.
+
+**Rules**
+
+- The cross-store tier and the historical tier always describe the preferred comparison; switching a row's option changes what goes in the cart, not the badges.
+- If no preferred option is available at either store, the item is listed under "Not available today", with any in-stock other sizes and their prices named so the user can switch to one.
+- History: the item's series is the preferred winner's effective unit price, one point per run; other sizes never enter it. Each option's own prices are kept and shown on the item page.
+- An item with only preferred options behaves exactly like the item pairs of Phases 1–3.
+- Each listing is read once per run, however it was used before.
+
+**Migration from the Phase 1–3 tables**
+
+- Done by one Alembic migration (0004) driven by `catalog/product-groups.csv`, a file the user approves first. It lists every current item id with the product it joins and, for each store, whether the item's listing becomes the preferred option, an other size, or is `shared` (the same listing as another row of that product). Items not grouped become a product of their own with both listings preferred. Each product keeps the id of its first item, so existing item links still work. Items grouped into one product must use the same unit.
+- The database is backed up first: any migration of an existing database copies it to `data/backups/before-migration-<timestamp>.db` (never deleted automatically). Done 2026-12-08 on the user's data: 65 items became 46 products with 116 options; 411 observations kept, 42 repeat reads removed; evaluations of ungrouped items identical before and after.
+- Each item's listing at each store becomes one option, with the item's size for that store and `default_qty` as the option's `qty`. A listing shared by several items becomes one option.
+- Observations are re-pointed to the option for their item's listing at that store. Where a run read the same shared listing more than once, the first read is kept and the others are removed; the migration reports how many. Every other observation is kept.
+- `ignored_warnings` move to the matching option; evaluations are rebuilt with `arbiter evaluate --all`. `cart_plans` is empty before Phase 4.
+- The migration checks before and after counts and stops, changing nothing, if they do not add up.
 
 ## Price collection and bot-detection strategy
 
@@ -99,7 +143,7 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 
 **Reading prices**
 
-- Amazon: one product page per item through `stores/amazon.py`, exposing `get_offer(item) -> Offer`.
+- Amazon: one product page per active Amazon option (each ASIN once) through `stores/amazon.py`, exposing `get_offer(option) -> Offer`.
 - Walmart: **one list page per run.** Testing on 2026-12-07 showed Walmart's bot check blocks the automated browser on the second product page every time. So the user keeps one Walmart List holding every tracked item (`walmart.list_url` in config), and `stores/walmart_list.py` reads every item's price from that single page's embedded data (`shoppingListDetails`). Items are matched by Walmart item ID. Walmart shows 20 items per list page and the list is paginated (numbered pages, not infinite scroll), so an automated read gets page 1 only; the run warns when fewer items were read than the list holds. Reading the other pages would cost more Walmart page loads, so longer lists use the upload below. The per-product-page Walmart adapter (`stores/walmart.py`) remains as a fallback when no list URL is set.
 - Walmart List upload (approved 2026-12-07). The user exports their Walmart List with their own bookmarklet (`bookmarklet/`), in their own browser, as a tab-separated file named like `Walmart-List-2026-12-07_18-32-05.tsv` (local date and time of the export; older files carry the UTC date only) with the columns Walmart ID, Product Name, Price, Stock Status and Walmart Cash, covering every page of the list. "Upload Walmart List and Run" on the review page opens a file picker, then starts a run whose Walmart prices come from the file (`arbiter run --walmart-file <path>`). With "Both stores" Edge opens for Amazon only; with "Walmart only" the browser is not opened at all. `stores/walmart_file.py` parses the file into the same result as a list-page read, so evaluation and review are unchanged. Rules:
   - Items are matched by Walmart ID only. Tracked items missing from the file are recorded as "not on the Walmart list" and listed on upload.
@@ -219,21 +263,21 @@ Every evaluated item appears on one review screen; nothing reaches a cart until 
 | Column | Content |
 | --- | --- |
 | Approve | Checkbox; pre-ticked for Strong Buy and Buy, unticked otherwise (configurable) |
-| Item | Name, links to both product pages |
-| Winner | Amazon, Walmart, or Amazon S\&S; user can override per row |
+| Item | Name, links to both product pages; a size suggestion when one applies (see Size options) |
+| Winner | Amazon, Walmart, or Amazon S\&S; user can override per row, or switch the row to another size of the item |
 | Amazon | Net price, size, ¢/oz, coupon and S&S notes |
 | Walmart | Net price, size, ¢/oz, Walmart Cash note |
 | Edge | Percent, after cashback |
 | Cross-store | Strong Buy, Buy or Neutral badge |
 | History | Great, Typical, High, All-time low or "Building history" badge, with a 90-day sparkline |
-| Qty | Defaults to the item's `default_qty`; editable |
+| Qty | Defaults to the chosen option's `qty`; editable |
 
 **Sections below the table**
 
 - Subscribe & Save picks: items where Amazon S&S is the winner, with links, for the user to subscribe by hand. These are never added to the cart.
 - Not available today: items out of stock or blocked at both stores.
 - Needs attention: unit mismatches, failed parses, price changes over 50% since the last run (likely a wrong listing). Out-of-stock items are listed as not available, not here.
-- Ignoring notes (approved 2026-12-07): each Needs attention row has an Ignore checkbox; "Ignore checked" stores the note in `ignored_warnings`, and it never shows again for that item and store, on any run. A note is matched on its exact text, so a different problem (a new page size, another price jump) still shows. An unticked note keeps showing on every run until the item is fixed or the note ignored. The review page counts hidden notes; each item's page lists its ignored notes with "Show again".
+- Ignoring notes (approved 2026-12-07): each Needs attention row has an Ignore checkbox; "Ignore checked" stores the note in `ignored_warnings`, and it never shows again for that option (one listing at one store), on any run. A note is matched on its exact text, so a different problem (a new page size, another price jump) still shows. An unticked note keeps showing on every run until the item is fixed or the note ignored. The review page counts hidden notes; each item's page lists its ignored notes with "Show again".
 
 **Approval flow**
 
@@ -249,7 +293,7 @@ Every evaluated item appears on one review screen; nothing reaches a cart until 
 Approved 2026-12-07. Savings are measured against the user's old habit of buying everything at Walmart (`arbiter/savings.py`).
 
 - An item counts once the cart step adds it to the Amazon cart (a `cart_plans` row for Amazon with `added_ok`), and is assumed bought. Items added to the Walmart cart are the baseline and save nothing.
-- Per item: Walmart's price for the same amount (scaled from the Walmart size to the Amazon size) minus the Amazon one-time cart price, both after coupons, Walmart Cash and card cashback, times the quantity, rounded half up to the cent. Prices are that run's observations.
+- Per item: Walmart's price for the same amount (the item's preferred Walmart option, scaled from its size to the size of the Amazon option bought) minus the Amazon one-time cart price, both after coupons, Walmart Cash and card cashback, times the quantity, rounded half up to the cent. Prices are that run's observations.
 - Negative when Amazon cost more (a filler move or a manual winner override). $0, with a note, when Walmart had no price that day or the units do not compare.
 - Computed from saved data when shown, not stored, so `arbiter evaluate` or a fixed catalog size changes past figures too.
 - Shown on a Savings page (total to date, by month, by run with a running total), a Saved column on Runs, a per-item table on each run's page, and "Saved to date" on the review page. Nothing counts until the cart step (Phase 4) adds items.
@@ -261,24 +305,25 @@ After approval, the filler pass tries to get the Amazon cart to at least $25 and
 **Subtotals**
 
 - Measured on pre-tax item prices after coupons and Walmart Cash, times quantity, before card cashback.
-- Items already sitting in each cart count toward the minimum: the app reads both carts' current contents and subtotals before planning.
+- The plan is made from the approved items alone; the app does not open either cart before adding (approved 2026-12-08: everything to add is known before the add). Items the user already put in a cart by hand are not counted toward the minimum.
 - Amazon S&S picks are excluded from the Amazon subtotal.
 
 **Algorithm**
 
 1. Compute each store's planned subtotal. If both clear their minimum, skip to adding items.
-2. If exactly one store is short, look for moves: approved items currently assigned to the other store whose edge is within `filler_tolerance` and which are available at the short store.
+2. If exactly one store is short, look for moves: approved items currently assigned to the other store whose edge is within `filler_tolerance` and whose preferred option at the short store is available. A move switches the item to that preferred option.
 3. Pick the move set that covers the shortfall with the lowest total extra cost (the sum of each moved item's edge in dollars), breaking ties by fewest moves. No move may push the giving store below its own minimum. With 30 or fewer candidates, search every subset of up to 4 moves.
-4. If still short (or both stores are short), suggest extras for each short store, in this order: raise the quantity of an approved item at that store; add an unapproved near-tie item; add an unapproved item whose winner is already that store. Rank by smallest overshoot of the minimum.
+4. If still short (or both stores are short), suggest extras for each short store, in this order: raise the quantity of an approved item at that store; switch an approved item to a larger size at that store, shown with the added cost (for example "Take the 48 oz blueberries instead of the 16 oz, +$5.10"); add an unapproved near-tie item; add an unapproved item whose winner is already that store. Rank by smallest overshoot of the minimum.
 5. Show moves and suggestions on the confirmation panel. Moves of approved items are pre-selected; extra items and quantity bumps are not, and are added only if the user ticks them.
 6. If a cart is still short after the user's choices, show a flag such as "Walmart cart is $6.40 short of $35" on the results panel and in the run log.
 
 **Adding to carts**
 
-- Amazon: open the product page (or the cart-add URL, if verified to work for grocery delivery), clip any coupon, add the quantity, confirm the cart count changed.
-- Walmart: same pattern using the product page's add-to-cart control or Walmart's cart-add URL.
-- After both stores, open each cart page and read back the subtotal to verify.
-- Re-running the add step is safe: items already in the cart at the requested quantity are skipped, not doubled.
+- Walmart (approved 2026-12-08, the user's instruction): add every Walmart item with ONE cart-add URL, never product pages: `https://www.walmart.com/sc/cart/addToCart?items=<id>,<id>_<qty>,…`. Each entry is the Walmart item ID (the option's `listing_id`), with `_<qty>` when the quantity is above 1 (no suffix means 1). The user tested it on 2026-12-08: it works, with up to 65 items in one URL. The app opens it once in the automated browser. On a bot check it stops, as everywhere (never solved), and the results panel shows the same URL as a link for the user to open in their own browser; the user then marks the Walmart items as added. The URL is always shown on the results panel so the user can re-open it.
+- Amazon: if a one-URL cart add works for grocery delivery, use it the same way. The candidate is `https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=<asin>&Quantity.1=<n>&ASIN.2=…`, which shows a confirmation page with an add button. Not yet verified: test it first in Phase 4, including whether grocery items land in the grocery-delivery cart. Otherwise open each product page and add the quantity there. Items with an unclipped coupon need their product page anyway, to clip the coupon before adding.
+- No extra cart page loads to verify. If the page the cart-add URL lands on shows the cart, its subtotal is read from that page; otherwise the results panel links to each cart for the user to check.
+- The cart-add URLs add blindly (the user checked: opening the Walmart URL twice doubles every item). Re-running is made safe by the app's own records, not by reading the cart: once a run's items are added at a store (`cart_plans.added_ok`), a second add for that run adds only lines not yet added (or the extra quantity of a raised quantity), and the page says which lines were already added.
+- Dry run: builds the plan and shows both cart-add URLs, adding nothing.
 - The cart step never proceeds past the cart page.
 
 ## Running: CLI, schedule and headed mode
@@ -294,7 +339,8 @@ The price check runs daily at 6:00 AM through Windows Task Scheduler and can be 
 | `arbiter serve [--port 8765]` | Starts the local web app on `127.0.0.1` only |
 | `arbiter evaluate [--run <id>] [--all]` | Computes `evaluations` from saved observations (runs do this when they finish; use it for older runs or after changing tiers) |
 | `arbiter carts --run <id>` | Adds the approved plan for a run to the carts (also triggered from the web app) |
-| `arbiter items import <file.csv>` / `export` | Bulk item management |
+| `arbiter items import <file.csv>` / `export` | Bulk item management (one CSV row per listing) |
+| `arbiter items option-add <item> --store --listing --size [--qty] [--role]` / `option-edit <option>` / `option-remove <option>` | Manage an item's store listings |
 | `arbiter schedule install` / `remove` | Creates or removes the Windows scheduled tasks |
 
 **Scheduled tasks**
@@ -379,6 +425,10 @@ web:
 sanity:
   max_price_jump: 0.50   # flag changes over 50% since last run
 
+sizes:
+  suggest_larger_threshold: 0.25   # suggest a larger size when it is this much cheaper per unit
+  suggest_smaller_threshold: 0.0   # suggest a smaller size when it is the same or cheaper per unit
+
 walmart:
   list_url: "https://www.walmart.com/lists/WL/<list-id>"   # one list holding every tracked item
 ```
@@ -411,14 +461,15 @@ One bad page never stops a run: each item is read in isolation, failures are rec
 
 ## Build phases and acceptance criteria
 
-Build in six phases, each ending in something the user can run and check; do not start a phase until the previous one passes its check.
+Build in seven phases, each ending in something the user can run and check; do not start a phase until the previous one passes its check. Phase 3.5 was added on 2026-12-08.
 
-1. **Skeleton and pricing core.** Project layout, config loading, SQLite schema and migrations, item CRUD via CLI, CSV import/export, and the full pricing and tier math with unit tests. Done when: all pricing and tier tests pass and a 5-item CSV imports cleanly.
-2. **Browser and price reading.** `arbiter login`, persistent Edge profile, both store adapters, pacing, challenge detection, observations saved per run. Done when: a manual run over 5 real items records correct prices, sizes, coupons and S&S at both stores, matching what the user sees in the browser.
-3. **Web app: review, items, runs.** FastAPI pages for Review, Items (with the Add form that pre-fills from product pages), Item detail and Runs; "Run now" with live progress. Done when: the user can add an item by pasting two URLs and see a full run on the review screen.
-4. **Cart step and filler pass.** Approval flow, filler algorithm and confirmation panel, coupon clipping, add-to-cart for both stores, cart read-back, dry-run mode. Done when: a dry run produces the expected plan, then a live run puts exactly the approved items in both carts with no duplicates on a second run.
-5. **Schedule and notifications.** `arbiter schedule install`, 6:00 AM task, web app at logon, blocked-store retry, toast on completion. Done when: three consecutive scheduled mornings produce a ready review screen by 7:30 AM.
-6. **History and polish.** Historical tiers, sparklines and charts, All-time low marker, Settings page, debug-file cleanup. Done when: an item with 8 or more observations shows a historical tier that matches a hand calculation.
+- **Phase 1: Skeleton and pricing core.** Project layout, config loading, SQLite schema and migrations, item CRUD via CLI, CSV import/export, and the full pricing and tier math with unit tests. Done when: all pricing and tier tests pass and a 5-item CSV imports cleanly.
+- **Phase 2: Browser and price reading.** `arbiter login`, persistent Edge profile, both store adapters, pacing, challenge detection, observations saved per run. Done when: a manual run over 5 real items records correct prices, sizes, coupons and S&S at both stores, matching what the user sees in the browser.
+- **Phase 3: Web app: review, items, runs.** FastAPI pages for Review, Items (with the Add form that pre-fills from product pages), Item detail and Runs; "Run now" with live progress. Done when: the user can add an item by pasting two URLs and see a full run on the review screen.
+- **Phase 3.5: Size options.** Products and options in place of item pairs, migrated from the user's approved `catalog/product-groups.csv`; each listing read once per run; size suggestions and the row's size switch on the review screen; options on the Add form, item page and CSV; ignored notes and savings by option. Done when: the migration keeps every item, option and observation (apart from the reported duplicate reads) and `arbiter evaluate --all` matches the old winners for ungrouped items; unit tests cover larger and smaller suggestions at, just below and above their thresholds (a smaller size at the same unit price is suggested), per-item thresholds, preferred size unavailable at both stores, an item with no other sizes and an item sold at one store only; a full run shows one row per item and a grouped item (frozen blueberries) can be switched to another size.
+- **Phase 4: Cart step and filler pass.** Approval flow, filler algorithm (including size-switch suggestions) and confirmation panel, coupon clipping, add-to-cart for both stores, cart read-back, dry-run mode. Done when: a dry run produces the expected plan, then a live run puts exactly the approved items in both carts with no duplicates on a second run.
+- **Phase 5: Schedule and notifications.** `arbiter schedule install`, 6:00 AM task, web app at logon, blocked-store retry, toast on completion. Done when: three consecutive scheduled mornings produce a ready review screen by 7:30 AM.
+- **Phase 6: History and polish.** Historical tiers, sparklines and charts, All-time low marker, Settings page, debug-file cleanup. Done when: an item with 8 or more observations shows a historical tier that matches a hand calculation.
 
 **Suggested project layout**
 
@@ -426,7 +477,7 @@ Build in six phases, each ending in something the user can run and check; do not
 arbiter/
   cli.py            # Typer commands
   config.py         # Pydantic settings from config.yaml
-  items.py          # item catalog CRUD, CSV import/export, ID extraction from URLs
+  items.py          # catalog CRUD (products and options), CSV import/export, ID extraction from URLs
   db/               # SQLAlchemy models, Alembic migrations
   pricing/          # net, cashback, unit, edge, tiers, history
   filler.py         # free-shipping filler planner
@@ -443,7 +494,8 @@ selectors.yaml
 pyproject.toml      # package metadata, `arbiter` entry point
 requirements.txt    # pinned dependencies for `pip install -r`
 alembic.ini         # for generating new migrations
-catalog/items.csv   # committed export of the item catalog
+catalog/items.csv   # committed export of the item catalog (one row per option from Phase 3.5)
+catalog/product-groups.csv  # the user-approved grouping the Phase 3.5 migration applies
 catalog/Walmart-List-*.tsv  # Walmart List exports kept by the user
 bookmarklet/        # the user's Walmart List export bookmarklet (readable source, minified, README)
 data/               # arbiter.db, browser-profile, logs, debug, backups (git-ignored)
@@ -458,8 +510,8 @@ The biggest risk is that either store blocks or changes its pages; the design li
 | Item to verify | Why it matters | Fallback |
 | --- | --- | --- |
 | Amazon grocery-delivery product pages show the local price, S&S and coupon for the signed-in address | The whole comparison depends on reading the price the user actually pays | Read prices from the grocery storefront search result instead of the product page |
-| Amazon cart-add URL works for grocery-delivery items | Simpler and sturdier than clicking buttons | Click the add-to-cart control on the product page |
-| Walmart cart-add URL works for delivery orders | Same as above | Click the add-to-cart control |
+| Amazon cart-add URL (`/gp/aws/cart/add.html?ASIN.1=…&Quantity.1=…`) works for grocery-delivery items | One page for the whole Amazon cart instead of one per item | Click the add-to-cart control on each product page |
+| Walmart cart-add URL (`/sc/cart/addToCart?items=<id>,<id>_<qty>`) works for delivery orders | One Walmart page load for the whole cart | Verified by the user 2026-12-08 (up to 65 items). It adds blindly (opening it twice doubles every item), so re-runs rely on `cart_plans`. Still to check in Phase 4: whether it passes the bot check in the automated browser (if not, the user opens the URL) |
 | Whether the $25 and $35 minimums count coupons and Walmart Cash | The filler pass could under- or over-fill | Read the store's own "add $X for free delivery" message from the cart page and use it as the source of truth |
 | Walmart Cash and Walmart coupons show on the Walmart list page | Needed for the net Walmart price | None seen yet on the 5 test items; the list item's `rewards` and `promoDiscount` fields are read and their raw values logged as warnings so the format can be confirmed. Until then, a known gap |
 | How often each store shows challenges at the chosen pacing | Determines whether runs finish unattended | Amazon: no challenges over 5-page runs; a 65-item run on 2026-12-07 got an "I am human" checkbox page (form posting to `/checkpoint/validate`) 3 times in 60 pages (one item's retry then loaded normally; another got it on both tries). That page is detected as a block, never clicked, so Amazon stops for the run. Walmart: blocks the automated browser after one page and, over repeated runs, sometimes on the first; hence the one-list-page design. Measure the block rate once daily runs start (phase 5). If the list page is blocked most mornings, switch Walmart to reading a list page the user saves by hand from a normal browser window (the list parser works on saved pages) |

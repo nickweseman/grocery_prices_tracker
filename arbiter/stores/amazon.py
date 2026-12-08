@@ -1,4 +1,4 @@
-"""Amazon grocery-delivery adapter: get_offer(item) -> Offer."""
+"""Amazon grocery-delivery adapter: get_offer(option) -> Offer."""
 from __future__ import annotations
 
 import random
@@ -10,8 +10,8 @@ from arbiter.stores.page_utils import first_match, first_money, first_text
 STORE = "amazon"
 
 
-def product_url(sel: dict, item) -> str:
-    return sel["product_url"].format(asin=item.amazon_asin)
+def product_url(sel: dict, option) -> str:
+    return sel["product_url"].format(asin=option.listing_id)
 
 
 def parse_amazon(page, sel: dict) -> Offer:
@@ -76,7 +76,7 @@ class AmazonAdapter:
         self.sel = sel
         self.rng = rng or random.Random()
 
-    def get_offer(self, item) -> Offer:
-        load_product_page(self.page, product_url(self.sel, item), self.sel, self.rng)
+    def get_offer(self, option) -> Offer:
+        load_product_page(self.page, product_url(self.sel, option), self.sel, self.rng)
         check_page(self.page, self.sel)
         return parse_amazon(self.page, self.sel)

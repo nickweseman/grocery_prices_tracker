@@ -81,7 +81,7 @@ def fetch_with_page(page, settings: Settings, selectors: dict, asin: str, walmar
     from arbiter.stores.amazon import AmazonAdapter
 
     try:
-        offer = AmazonAdapter(page, selectors["amazon"], rng).get_offer(SimpleNamespace(amazon_asin=asin))
+        offer = AmazonAdapter(page, selectors["amazon"], rng).get_offer(SimpleNamespace(listing_id=asin))
         amazon = from_offer(offer)
     except Exception as e:
         amazon = _error(e)

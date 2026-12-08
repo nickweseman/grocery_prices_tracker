@@ -7,7 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterator
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -21,11 +21,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from arbiter import items as catalog
 from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
 from arbiter.db import make_engine, upgrade
-from arbiter.db.models import Evaluation, IgnoredWarning, Item, Observation, Run
+from arbiter.db.models import Evaluation, IgnoredWarning, Observation, Option, Product, Run
+from arbiter.evaluate import thresholds
 from arbiter.fetchitem import FetchResult
 from arbiter.review import (
     CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, ignored_keys, latest_run, local,
-    product_urls, read_log, run_progress, warnings_of,
+    product_url, read_log, run_progress, warnings_of,
 )
 from arbiter.savings import run_savings, run_totals, savings_history
 from arbiter.stores.base import ParseError
@@ -35,8 +36,7 @@ from arbiter.web.jobs import Launcher
 HERE = Path(__file__).resolve().parent
 LOOPBACK = ("127.0.0.1", "localhost")
 MAX_UPLOAD_BYTES = 2_000_000
-ITEM_FIELDS = ("name", "category", "amazon_asin", "walmart_item_id", "amazon_size", "walmart_size",
-               "size_unit", "default_qty", "notes")
+ITEM_FIELDS = ("name", "category", "size_unit", "suggest_larger_threshold", "suggest_smaller_threshold", "notes")
 
 
 # ---- template filters -------------------------------------------------------------
@@ -116,8 +116,8 @@ def create_app(
     def page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
-    def get_item_or_404(s: Session, item_id: int) -> Item:
-        item = s.get(Item, item_id)
+    def get_item_or_404(s: Session, item_id: int) -> Product:
+        item = s.get(Product, item_id)
         if item is None:
             raise HTTPException(404, f"No item {item_id}")
         return item
@@ -136,20 +136,21 @@ def create_app(
 
     @app.post("/attention/ignore")
     def attention_ignore(note: list[str] = Form([]), back: str = Form("/"), s: Session = Depends(db)):
-        """Ignore the ticked Needs attention notes: each is [item_id, store, message] as JSON."""
+        """Ignore the ticked Needs attention notes: each is [option_id, message] as JSON."""
         known = ignored_keys(s)
         for raw in note:
             try:
-                item_id, store, message = json.loads(raw)
-                item_id = int(item_id)
+                option_id, message = json.loads(raw)
+                option_id = int(option_id)
             except (ValueError, TypeError):
                 raise HTTPException(400, "bad note")
-            if store not in ("amazon", "walmart") or not isinstance(message, str) or not 0 < len(message) <= 2000:
+            if not isinstance(message, str) or not 0 < len(message) <= 2000:
                 raise HTTPException(400, "bad note")
-            get_item_or_404(s, item_id)
-            if (item_id, store, message) not in known:
-                s.add(IgnoredWarning(item_id=item_id, store=store, message=message))
-                known.add((item_id, store, message))
+            if s.get(Option, option_id) is None:
+                raise HTTPException(404, f"No option {option_id}")
+            if (option_id, message) not in known:
+                s.add(IgnoredWarning(option_id=option_id, message=message))
+                known.add((option_id, message))
         s.commit()
         return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/", status_code=303)
 
@@ -203,8 +204,8 @@ def create_app(
         saved = data_dir / "uploads" / f"{datetime.now():%Y%m%dT%H%M%S}_{re.sub(r'[^A-Za-z0-9._-]', '_', name)}"
         saved.parent.mkdir(parents=True, exist_ok=True)
         saved.write_bytes(data)
-        tracked = catalog.list_items(s, include_inactive=False)
-        missing = [i for i in tracked if i.walmart_item_id not in read.offers]
+        tracked = catalog.tracked_options(s, store="walmart")
+        missing = [o for o in tracked if o.listing_id not in read.offers]
         launcher.start_run(store or None, walmart_file=saved)
         return reply(200, read=read, filename=name, missing=missing, tracked=len(tracked), both=store == "")
 
@@ -248,11 +249,11 @@ def create_app(
     def savings_page(request: Request, s: Session = Depends(db)):
         return page(request, "savings.html", history=savings_history(s, load_settings(config_path)))
 
-    # ---- Items --------------------------------------------------------------------
+    # ---- Items ----------------------------------------------------------------------
 
     @app.get("/items", response_class=HTMLResponse)
     def items_page(request: Request, q: str = "", show: str = "active", s: Session = Depends(db)):
-        rows = catalog.list_items(s, include_inactive=show != "active", search=q or None)
+        rows = catalog.list_products(s, include_inactive=show != "active", search=q or None)
         if show == "inactive":
             rows = [i for i in rows if not i.active]
         return page(request, "items.html", items=rows, q=q, show=show, import_result=None)
@@ -271,27 +272,35 @@ def create_app(
         else:
             res = catalog.import_csv(s, text)
         status = 200 if res.ok else 400
-        return page(request, "items.html", status_code=status, items=catalog.list_items(s, include_inactive=False),
+        return page(request, "items.html", status_code=status, items=catalog.list_products(s, include_inactive=False),
                     q="", show="active", import_result=res)
 
     @app.get("/items/new", response_class=HTMLResponse)
     def item_new(request: Request):
         return page(request, "item_new.html")
 
+    def listing_in_use(s: Session, store: str, listing: str) -> Option | None:
+        return catalog.find_option(s, store, listing) if listing else None
+
     @app.post("/items/fetch", response_class=HTMLResponse)
     def item_fetch(request: Request, amazon: str = Form(""), walmart: str = Form(""), manual: str = Form(""),
                    s: Session = Depends(db)):
         try:
-            asin, wid = catalog.extract_asin(amazon), catalog.extract_walmart_id(walmart)
+            asin = catalog.extract_asin(amazon) if amazon.strip() else ""
+            wid = catalog.extract_walmart_id(walmart) if walmart.strip() else ""
         except ValueError as e:
             return page(request, "_fetch_error.html", error=str(e))
-        existing = catalog.find_pair(s, asin, wid)
-        if existing is not None:
-            return page(request, "_fetch_error.html", error=f"This pair is already item {existing.id}: {existing.name}",
-                        item=existing)
-        if manual:
-            return page(request, "_item_confirm.html", values={"amazon_asin": asin, "walmart_item_id": wid},
-                        fetched=None, errors=[])
+        if not asin and not wid:
+            return page(request, "_fetch_error.html", error="Paste an Amazon link, a Walmart link, or both.")
+        for store, listing in (("amazon", asin), ("walmart", wid)):
+            used = listing_in_use(s, store, listing)
+            if used is not None:
+                return page(request, "_fetch_error.html", item=used.product,
+                            error=f"This {store.title()} listing is already used by item {used.product_id}: "
+                                  f"{used.product.name}. Add other sizes on that item's page.")
+        values = {"amazon_listing": asin, "walmart_listing": wid, "amazon_qty": 1, "walmart_qty": 1}
+        if manual or not asin:
+            return page(request, "_item_confirm.html", values=values, fetched=None, errors=[])
         if launcher.run_active() or current_run(s) is not None:
             return page(request, "_fetch_error.html", error="A run is using the browser right now; fetch when it finishes, "
                                                            "or enter the details by hand.", asin=asin, wid=wid)
@@ -307,26 +316,32 @@ def create_app(
             return page(request, "_fetch_error.html", error=st.error)
         f = FetchResult.from_dict(st.result)
         values = {
-            "name": f.amazon.title or "", "amazon_asin": f.amazon_asin, "walmart_item_id": f.walmart_item_id,
+            "name": f.amazon.title or "", "amazon_listing": f.amazon_asin, "walmart_listing": f.walmart_item_id,
             "amazon_size": f.amazon.size or "", "walmart_size": "",  # Walmart size: typed by the user
-            "size_unit": f.amazon.unit or "", "default_qty": 1,
+            "size_unit": f.amazon.unit or "", "amazon_qty": 1, "walmart_qty": 1,
         }
         return page(request, "_item_confirm.html", values=values, fetched=f, errors=[])
 
     @app.post("/items", response_class=HTMLResponse)
     def item_create(request: Request, s: Session = Depends(db), sizes_ok: str = Form(""),
-                    name: str = Form(""), category: str = Form(""), amazon_asin: str = Form(""),
-                    walmart_item_id: str = Form(""), amazon_size: str = Form(""), walmart_size: str = Form(""),
-                    size_unit: str = Form(""), default_qty: str = Form("1"), notes: str = Form("")):
-        values = dict(name=name, category=category, amazon_asin=amazon_asin, walmart_item_id=walmart_item_id,
-                      amazon_size=amazon_size, walmart_size=walmart_size, size_unit=size_unit,
-                      default_qty=default_qty, notes=notes)
+                    name: str = Form(""), category: str = Form(""), size_unit: str = Form(""), notes: str = Form(""),
+                    amazon_listing: str = Form(""), amazon_size: str = Form(""), amazon_qty: str = Form("1"),
+                    walmart_listing: str = Form(""), walmart_size: str = Form(""), walmart_qty: str = Form("1")):
+        values = dict(name=name, category=category, size_unit=size_unit, notes=notes,
+                      amazon_listing=amazon_listing, amazon_size=amazon_size, amazon_qty=amazon_qty,
+                      walmart_listing=walmart_listing, walmart_size=walmart_size, walmart_qty=walmart_qty)
         errors: list[str] = []
         if not sizes_ok:
-            errors.append("Tick the box to confirm both sizes are right.")
+            errors.append("Tick the box to confirm the sizes are right.")
         else:
             try:
-                item = catalog.add_item(s, catalog.ItemIn.model_validate(values))
+                pdata = catalog.ProductIn.model_validate(dict(name=name, category=category, size_unit=size_unit, notes=notes))
+                options = [
+                    catalog.OptionIn.model_validate(dict(store=store, listing_id=values[f"{store}_listing"],
+                                                         size=values[f"{store}_size"], qty=values[f"{store}_qty"]))
+                    for store in catalog.STORES if values[f"{store}_listing"].strip()
+                ]
+                item = catalog.add_product(s, pdata, options)
                 return RedirectResponse(f"/items/{item.id}", status_code=303)
             except ValidationError as e:
                 errors = _validation_errors(e)
@@ -335,28 +350,85 @@ def create_app(
         return page(request, "item_new.html", status_code=400, values=values, errors=errors)
 
     @app.get("/items/{item_id}", response_class=HTMLResponse)
-    def item_detail(request: Request, item_id: int, s: Session = Depends(db)):
+    def item_detail(request: Request, item_id: int, s: Session = Depends(db), option_errors: str = ""):
         item = get_item_or_404(s, item_id)
+        option_ids = [o.id for o in item.options]
         observations = s.execute(
-            select(Observation, Run).join(Run, Run.id == Observation.run_id)
-            .where(Observation.item_id == item_id).order_by(Run.started_at.desc(), Observation.store)
-        ).all()
+            select(Observation, Run, Option).join(Run, Run.id == Observation.run_id)
+            .join(Option, Option.id == Observation.option_id)
+            .where(Observation.option_id.in_(option_ids)).order_by(Run.started_at.desc(), Option.store, Option.id)
+        ).all() if option_ids else []
         latest = s.execute(
             select(Evaluation, Run).join(Run, Run.id == Evaluation.run_id)
-            .where(Evaluation.item_id == item_id).order_by(Run.started_at.desc()).limit(1)
+            .where(Evaluation.product_id == item_id).order_by(Run.started_at.desc()).limit(1)
         ).first()
-        a_url, w_url = product_urls(sel, item)
-        ignored = s.scalars(select(IgnoredWarning).where(IgnoredWarning.item_id == item_id)
-                            .order_by(IgnoredWarning.created_at)).all()
+        ignored = s.execute(
+            select(IgnoredWarning, Option).join(Option, Option.id == IgnoredWarning.option_id)
+            .where(Option.product_id == item_id).order_by(IgnoredWarning.created_at)
+        ).all()
+        settings = load_settings(config_path)
         return page(request, "item_detail.html", item=item, observations=observations, latest=latest,
-                    amazon_url=a_url, walmart_url=w_url, warnings_of=warnings_of, ignored=ignored,
-                    settings=load_settings(config_path))
+                    urls={o.id: product_url(sel, o) for o in item.options}, warnings_of=warnings_of,
+                    ignored=ignored, settings=settings, thresholds=thresholds(item, settings),
+                    option_errors=[e for e in option_errors.split("\n") if e][:5])
+
+    def back_to_item(item_id: int, errors: list[str] | None = None) -> RedirectResponse:
+        q = ("?" + urlencode({"option_errors": "\n".join(errors)})) if errors else ""
+        return RedirectResponse(f"/items/{item_id}{q}#options", status_code=303)
+
+    @app.post("/items/{item_id}/options")
+    def option_add(item_id: int, store: str = Form(""), listing: str = Form(""), size: str = Form(""),
+                   qty: str = Form("1"), role: str = Form("other"), s: Session = Depends(db)):
+        get_item_or_404(s, item_id)
+        try:
+            catalog.add_option(s, item_id, catalog.OptionIn.model_validate(
+                dict(store=store, listing_id=listing, size=size, qty=qty, role=role)))
+        except ValidationError as e:
+            s.rollback()
+            return back_to_item(item_id, _validation_errors(e))
+        except ValueError as e:
+            s.rollback()
+            return back_to_item(item_id, [str(e)])
+        return back_to_item(item_id)
+
+    def get_option_or_404(s: Session, option_id: int) -> Option:
+        o = s.get(Option, option_id)
+        if o is None:
+            raise HTTPException(404, f"No option {option_id}")
+        return o
+
+    @app.post("/options/{option_id}/edit")
+    def option_edit(option_id: int, size: str = Form(""), qty: str = Form("1"), role: str = Form("other"),
+                    active: str = Form(""), s: Session = Depends(db)):
+        o = get_option_or_404(s, option_id)
+        item_id = o.product_id
+        try:
+            catalog.update_option(s, option_id, size=size, qty=qty, role=role, active=active == "1")
+        except ValidationError as e:
+            s.rollback()
+            return back_to_item(item_id, _validation_errors(e))
+        except ValueError as e:
+            s.rollback()
+            return back_to_item(item_id, [str(e)])
+        return back_to_item(item_id)
+
+    @app.post("/options/{option_id}/delete")
+    def option_delete(option_id: int, confirm: str = Form(""), s: Session = Depends(db)):
+        o = get_option_or_404(s, option_id)
+        item_id = o.product_id
+        if confirm != "delete":
+            raise HTTPException(400, "Removing a listing needs confirmation")
+        try:
+            catalog.delete_option(s, option_id)
+        except ValueError as e:
+            return back_to_item(item_id, [str(e)])
+        return back_to_item(item_id)
 
     @app.post("/items/{item_id}/unignore")
-    def item_unignore(item_id: int, store: str = Form(...), message: str = Form(...), s: Session = Depends(db)):
+    def item_unignore(item_id: int, option_id: int = Form(...), message: str = Form(...), s: Session = Depends(db)):
         """Show an ignored note again."""
         get_item_or_404(s, item_id)
-        s.execute(delete(IgnoredWarning).where(IgnoredWarning.item_id == item_id, IgnoredWarning.store == store,
+        s.execute(delete(IgnoredWarning).where(IgnoredWarning.option_id == option_id,
                                                IgnoredWarning.message == message))
         s.commit()
         return RedirectResponse(f"/items/{item_id}", status_code=303)
@@ -365,26 +437,29 @@ def create_app(
     def item_edit(request: Request, item_id: int, s: Session = Depends(db)):
         item = get_item_or_404(s, item_id)
         values = {f: getattr(item, f) for f in ITEM_FIELDS}
-        return page(request, "item_edit.html", item=item, values=values, errors=[])
+        return page(request, "item_edit.html", item=item, values=values, errors=[],
+                    defaults=load_settings(config_path).sizes)
 
     @app.post("/items/{item_id}/edit", response_class=HTMLResponse)
     def item_update(request: Request, item_id: int, s: Session = Depends(db),
-                    name: str = Form(""), category: str = Form(""), amazon_asin: str = Form(""),
-                    walmart_item_id: str = Form(""), amazon_size: str = Form(""), walmart_size: str = Form(""),
-                    size_unit: str = Form(""), default_qty: str = Form("1"), notes: str = Form("")):
+                    name: str = Form(""), category: str = Form(""), size_unit: str = Form(""),
+                    suggest_larger_threshold: str = Form(""), suggest_smaller_threshold: str = Form(""),
+                    notes: str = Form("")):
         item = get_item_or_404(s, item_id)
-        values = dict(name=name, category=category, amazon_asin=amazon_asin, walmart_item_id=walmart_item_id,
-                      amazon_size=amazon_size, walmart_size=walmart_size, size_unit=size_unit,
-                      default_qty=default_qty, notes=notes)
+        values = dict(name=name, category=category, size_unit=size_unit, notes=notes,
+                      suggest_larger_threshold=suggest_larger_threshold,
+                      suggest_smaller_threshold=suggest_smaller_threshold)
         try:
-            catalog.update_item(s, item_id, **values)
+            data = catalog.ProductIn.model_validate({**values, "active": item.active})
+            for k, v in data.model_dump().items():
+                setattr(item, k, v)
+            s.commit()
             return RedirectResponse(f"/items/{item.id}", status_code=303)
         except ValidationError as e:
             errors = _validation_errors(e)
-        except ValueError as e:
-            errors = [str(e)]
         s.rollback()
-        return page(request, "item_edit.html", status_code=400, item=item, values=values, errors=errors)
+        return page(request, "item_edit.html", status_code=400, item=item, values=values, errors=errors,
+                    defaults=load_settings(config_path).sizes)
 
     @app.post("/items/{item_id}/active")
     def item_set_active(item_id: int, active: str = Form(...), s: Session = Depends(db)):
@@ -397,7 +472,7 @@ def create_app(
         get_item_or_404(s, item_id)
         if confirm != "delete":
             raise HTTPException(400, "Deleting needs confirmation")
-        catalog.delete_item(s, item_id)
+        catalog.delete_product(s, item_id)
         return RedirectResponse("/items", status_code=303)
 
     return app

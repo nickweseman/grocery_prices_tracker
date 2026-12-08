@@ -1,6 +1,7 @@
-"""The price-check job: read every in-scope item at each store and save observations.
+"""The price-check job: read every tracked option (store listing) and save observations.
 
-One store at a time, one tab, items in random order. One bad page never stops a run.
+One store at a time, one tab, listings in random order; each listing is read once per run.
+One bad page never stops a run.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from arbiter.browser.pacing import PageCapReached, Pacer
 from arbiter.config import DATA_DIR, Settings
-from arbiter.db.models import Item, Observation, Run, utcnow
+from arbiter.db.models import Observation, Option, Run, utcnow
 from arbiter.evaluate import evaluate_run
 from arbiter.pricing.units import UnitError, parse_size_text
 from arbiter.runlog import RunLog
@@ -46,7 +47,7 @@ class Adapter(Protocol):
     store: str
     page: object
 
-    def get_offer(self, item: Item) -> Offer: ...
+    def get_offer(self, option: Option) -> Offer: ...
 
 
 @dataclass
@@ -77,28 +78,28 @@ def delivery_zip(text: str | None) -> str | None:
     return zips[-1] if zips else None
 
 
-def size_warnings(item: Item, store: str, raw: str | None) -> list[str]:
-    """Compare the size shown on the page with the catalog size."""
+def size_warnings(option: Option, raw: str | None) -> list[str]:
+    """Compare the size shown on the page with the option's catalog size."""
     if not raw:
         return ["size not shown on page"]
     try:
         page_size = parse_size_text(raw)
     except UnitError:
         return [f"size not understood: {raw[:60]!r}"]
-    cat_value = item.amazon_size if store == "amazon" else item.walmart_size
-    if page_size.unit != item.size_unit:
-        return [f"page unit {page_size.unit} differs from catalog unit {item.size_unit}"]
+    cat_value, unit = option.size, option.product.size_unit
+    if page_size.unit != unit:
+        return [f"page unit {page_size.unit} differs from catalog unit {unit}"]
     if abs(page_size.value - cat_value) > cat_value * SIZE_TOLERANCE:
         return [f"page size {page_size.value} {page_size.unit} differs from catalog {cat_value}"]
     return []
 
 
-def _observation(run_id: int, item: Item, store: str, offer: Offer | None, warnings: list[str]) -> Observation:
+def _observation(run_id: int, option: Option, offer: Offer | None, warnings: list[str]) -> Observation:
     o = offer
     return Observation(
         run_id=run_id,
-        item_id=item.id,
-        store=store,
+        option_id=option.id,
+        store=option.store,
         available=bool(o and o.available),
         list_price=o.list_price if o else None,
         sns_price=o.sns_price if o else None,
@@ -136,7 +137,7 @@ def check_store(
     session: Session,
     run_id: int,
     adapter: Adapter,
-    items: list[Item],
+    options: list[Option],
     pacer: Pacer,
     log: RunLog,
     debug: DebugSaver,
@@ -148,15 +149,15 @@ def check_store(
     res = StoreResult(store)
     attempted = 0
 
-    def skip_rest(rest: Iterable[Item], reason: str) -> None:
-        for it in rest:
-            session.add(_observation(run_id, it, store, None, [reason]))
+    def skip_rest(rest: Iterable[Option], reason: str) -> None:
+        for o in rest:
+            session.add(_observation(run_id, o, None, [reason]))
             res.skipped += 1
 
-    for idx, item in enumerate(items):
+    for idx, opt in enumerate(options):
         if clock() > deadline:
             res.status, res.message = "timed_out", "run exceeded 60 minutes"
-            skip_rest(items[idx:], "skipped: run timed out")
+            skip_rest(options[idx:], "skipped: run timed out")
             break
         tries = 0
         stop = False
@@ -165,40 +166,40 @@ def check_store(
                 pacer.before_page()
             except PageCapReached as e:
                 res.status, res.message = "page_cap", str(e)
-                skip_rest(items[idx:], "skipped: page cap reached")
+                skip_rest(options[idx:], "skipped: page cap reached")
                 stop = True
                 break
             try:
-                offer = adapter.get_offer(item)
+                offer = adapter.get_offer(opt)
             except Blocked as e:
-                debug.save(adapter.page, f"{store}-item{item.id}-blocked")
+                debug.save(adapter.page, f"{store}-option{opt.id}-blocked")
                 res.status, res.message = "blocked", str(e)
-                log.event("store_blocked", store=store, item_id=item.id, reason=str(e))
-                skip_rest(items[idx:], "blocked")
+                log.event("store_blocked", store=store, item_id=opt.product_id, option_id=opt.id, reason=str(e))
+                skip_rest(options[idx:], "blocked")
                 stop = True
                 break
             except SignedOut as e:
-                debug.save(adapter.page, f"{store}-item{item.id}-signed-out")
+                debug.save(adapter.page, f"{store}-option{opt.id}-signed-out")
                 res.status, res.message = "signed_out", str(e)
-                log.event("store_signed_out", store=store, item_id=item.id, reason=str(e))
-                skip_rest(items[idx:], "signed out")
+                log.event("store_signed_out", store=store, item_id=opt.product_id, option_id=opt.id, reason=str(e))
+                skip_rest(options[idx:], "signed out")
                 stop = True
                 break
             except Exception as e:  # parse failures, timeouts, anything per-item
                 tries += 1
-                debug.save(adapter.page, f"{store}-item{item.id}-try{tries}")
-                log.event("item_failed", store=store, item_id=item.id, attempt=tries,
+                debug.save(adapter.page, f"{store}-option{opt.id}-try{tries}")
+                log.event("item_failed", store=store, item_id=opt.product_id, option_id=opt.id, attempt=tries,
                           error=f"{type(e).__name__}: {e}"[:300])
                 if tries < 2:
                     continue
                 attempted += 1
                 res.failed += 1
-                session.add(_observation(run_id, item, store, None, [f"parse failed: {type(e).__name__}: {e}"[:300]]))
+                session.add(_observation(run_id, opt, None, [f"parse failed: {type(e).__name__}: {e}"[:300]]))
                 break
             else:
                 attempted += 1
                 if debug.save_all:
-                    debug.save(adapter.page, f"pages/{store}-item{item.id}", screenshot=False)
+                    debug.save(adapter.page, f"pages/{store}-option{opt.id}", screenshot=False)
                 if res.location is None and location_reader is not None:
                     try:
                         res.location = delivery_zip(location_reader(adapter.page))
@@ -207,12 +208,12 @@ def check_store(
                         pass
                 warnings = list(offer.warnings)
                 if offer.available:
-                    warnings += size_warnings(item, store, offer.raw_size_text)
+                    warnings += size_warnings(opt, offer.raw_size_text)
                     res.read += 1
                 else:
                     res.unavailable += 1
-                session.add(_observation(run_id, item, store, offer, warnings))
-                log.event("item_read", store=store, item_id=item.id, available=offer.available,
+                session.add(_observation(run_id, opt, offer, warnings))
+                log.event("item_read", store=store, item_id=opt.product_id, option_id=opt.id, available=offer.available,
                           list_price=offer.list_price, sns_price=offer.sns_price,
                           coupon=[offer.coupon_type, offer.coupon_value], walmart_cash=offer.walmart_cash,
                           size=offer.raw_size_text, warnings=warnings)
@@ -232,19 +233,19 @@ def check_store_list(
     session: Session,
     run_id: int,
     adapter,
-    items: list[Item],
+    options: list[Option],
     pacer: Pacer,
     log: RunLog,
     debug: DebugSaver,
 ) -> StoreResult:
-    """Read every item from one list page (Walmart). One retry on a parse failure."""
+    """Read every option from one list page (Walmart). One retry on a parse failure."""
     store = adapter.store
     res = StoreResult(store)
 
     def mark_all(reason: str) -> None:
-        for it in items:
-            session.add(_observation(run_id, it, store, None, [reason]))
-        res.skipped = len(items)
+        for o in options:
+            session.add(_observation(run_id, o, None, [reason]))
+        res.skipped = len(options)
 
     read = None
     for attempt in (1, 2):
@@ -273,36 +274,36 @@ def check_store_list(
             debug.save(adapter.page, f"{store}-list-try{attempt}")
             log.event("list_failed", store=store, attempt=attempt, error=f"{type(e).__name__}: {e}"[:300])
             if attempt == 2:
-                res.failed = len(items)
+                res.failed = len(options)
                 res.warnings.append(f"{store.title()} list page could not be read: {type(e).__name__}: {e}"[:200])
-                for it in items:
-                    session.add(_observation(run_id, it, store, None, [f"parse failed: {type(e).__name__}: {e}"[:300]]))
+                for o in options:
+                    session.add(_observation(run_id, o, None, [f"parse failed: {type(e).__name__}: {e}"[:300]]))
 
     if read is not None:
         if debug.save_all:
             debug.save(adapter.page, f"pages/{store}-list", screenshot=False)
         res.warnings += read.warnings
         missing = 0
-        for it in items:
-            offer = read.offers.get(it.walmart_item_id)
+        for o in options:
+            offer = read.offers.get(o.listing_id)
             if offer is None:
                 missing += 1
                 res.failed += 1
-                session.add(_observation(run_id, it, store, None, ["not on the Walmart list: add it to the list on walmart.com"]))
+                session.add(_observation(run_id, o, None, ["not on the Walmart list: add it to the list on walmart.com"]))
                 continue
             warnings = list(offer.warnings)
             if offer.available:
-                warnings += size_warnings(it, store, offer.raw_size_text)
+                warnings += size_warnings(o, offer.raw_size_text)
                 res.read += 1
             else:
                 res.unavailable += 1
-            session.add(_observation(run_id, it, store, offer, warnings))
-            log.event("item_read", store=store, item_id=it.id, available=offer.available,
+            session.add(_observation(run_id, o, offer, warnings))
+            log.event("item_read", store=store, item_id=o.product_id, option_id=o.id, available=offer.available,
                       list_price=offer.list_price, walmart_cash=offer.walmart_cash,
                       size=offer.raw_size_text, warnings=warnings)
         if missing:
-            res.warnings.append(f"{missing} tracked item(s) are not on the Walmart list")
-        tracked = {it.walmart_item_id for it in items}
+            res.warnings.append(f"{missing} tracked Walmart listing(s) are not on the Walmart list")
+        tracked = {o.listing_id for o in options}
         extra = sorted(set(read.offers) - tracked)
         if extra:
             log.event("list_extra_items", store=store, walmart_item_ids=extra)
@@ -336,13 +337,11 @@ def summarize(results: list[StoreResult]) -> tuple[str, str | None]:
     return status, "; ".join(msgs) or None
 
 
-def select_items(session: Session, item_ids: list[int] | None) -> list[Item]:
-    q = select(Item).order_by(Item.id)
-    if item_ids:
-        q = q.where(Item.id.in_(item_ids))
-    else:
-        q = q.where(Item.active.is_(True))
-    return list(session.scalars(q))
+def select_options(session: Session, item_ids: list[int] | None) -> list[Option]:
+    """Active options of active items, or of the given items (product ids)."""
+    from arbiter.items import tracked_options
+
+    return tracked_options(session, item_ids)
 
 
 def run_price_check(
@@ -371,13 +370,15 @@ def run_price_check(
     from arbiter.stores.walmart_file import FileListAdapter
     from arbiter.stores.walmart_list import WalmartListAdapter
 
-    items = select_items(session, item_ids)
+    options = select_options(session, item_ids)
+    by_store = {s: [o for o in options if o.store == s] for s in STORES}
     run = Run(trigger=trigger, status="running")
     session.add(run)
     session.commit()
     log = RunLog(data_dir / "logs" / f"run-{run.id}.jsonl", echo=echo)
     debug = DebugSaver(data_dir / "debug" / str(run.id), save_all=save_html)
-    log.event("run_started", run_id=run.id, trigger=trigger, items=[i.id for i in items], stores=list(stores))
+    log.event("run_started", run_id=run.id, trigger=trigger, items=sorted({o.product_id for o in options}),
+              options={s: len(by_store[s]) for s in stores}, stores=list(stores))
     deadline = time.monotonic() + RUN_TIMEOUT_SEC
     rng = random.Random()
     results: list[StoreResult] = []
@@ -388,8 +389,8 @@ def run_price_check(
         if walmart_list is not None and "walmart" in browser_stores:
             # Walmart prices from the list file the user exported: no browser for Walmart.
             browser_stores.remove("walmart")
-            log.event("store_started", store="walmart", mode="file", file=walmart_source)
-            r = check_store_list(session, run.id, FileListAdapter(walmart_list), items, NoPacer(), log, debug)
+            log.event("store_started", store="walmart", mode="file", file=walmart_source, total=len(by_store["walmart"]))
+            r = check_store_list(session, run.id, FileListAdapter(walmart_list), by_store["walmart"], NoPacer(), log, debug)
             log.event("store_finished", store="walmart", status=r.status, read=r.read, unavailable=r.unavailable,
                       failed=r.failed, skipped=r.skipped, pages=0)
             results.append(r)
@@ -397,19 +398,19 @@ def run_price_check(
             page = (ctx.pages[0] if ctx.pages else ctx.new_page()) if ctx is not None else None
             for store in browser_stores:
                 sel = selectors[store]
-                order = items[:]
+                order = by_store[store][:]
                 rng.shuffle(order)
                 if store == "walmart" and settings.walmart.list_url:
-                    log.event("store_started", store=store, mode="list")
+                    log.event("store_started", store=store, mode="list", total=len(order))
                     r = check_store_list(
                         session, run.id, WalmartListAdapter(page, sel, settings.walmart.list_url, rng),
-                        items, Pacer(settings.browser, rng), log, debug,
+                        by_store[store], Pacer(settings.browser, rng), log, debug,
                     )
                     if r.status == "ok":
                         r.location = delivery_zip(location_text(page, sel))
                         log.event("store_location", store=store, zip=r.location)
                 else:
-                    log.event("store_started", store=store, order=[i.id for i in order])
+                    log.event("store_started", store=store, order=[o.id for o in order], total=len(order))
                     r = check_store(
                         session, run.id, adapters[store](page, sel, rng), order,
                         Pacer(settings.browser, rng), log, debug, deadline,

@@ -7,13 +7,12 @@ from sqlalchemy import select
 
 from arbiter.browser.pacing import Pacer
 from arbiter.config import Browser
-from arbiter.db.models import Observation, Run
-from arbiter.items import ItemIn, add_item
+from arbiter.db.models import Observation, Run, Option
 from arbiter.pricecheck import DebugSaver, check_store_list
 from arbiter.runlog import RunLog
 from arbiter.stores.base import Blocked, Offer, ParseError, SignedOut
 from arbiter.stores.walmart_list import ListRead, list_items_from, offer_from_list_item
-from tests.conftest import D
+from tests.conftest import D, add_pair, opt
 
 FAST = Browser(page_delay_sec=[0, 0], burst_pause_sec=[0, 0])
 
@@ -68,8 +67,8 @@ class FakeListAdapter:
 
 @pytest.fixture
 def items(session):
-    return [add_item(session, ItemIn(name=f"Item {i}", amazon_asin=f"B00EXAMPL{i}", walmart_item_id=str(100 + i),
-                                     amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz"))
+    return [add_pair(session, name=f"Item {i}", amazon_asin=f"B00EXAMPL{i}", walmart_item_id=str(100 + i),
+                     amazon_size=D(128), walmart_size=D(128), size_unit="fl_oz")
             for i in range(1, 4)]
 
 
@@ -83,7 +82,8 @@ def run_id(session):
 
 def go(session, run_id, adapter, items):
     pacer = Pacer(FAST, random.Random(1), sleep=lambda s: None)
-    return check_store_list(session, run_id, adapter, items, pacer, RunLog(None), DebugSaver(None))
+    options = [opt(p, "walmart") for p in items]
+    return check_store_list(session, run_id, adapter, options, pacer, RunLog(None), DebugSaver(None))
 
 
 def offers(*ids, price="3.48"):
@@ -91,7 +91,9 @@ def offers(*ids, price="3.48"):
 
 
 def obs(session, run_id):
-    return {o.item_id: o for o in session.scalars(select(Observation).where(Observation.run_id == run_id))}
+    """Observations by item (product) id."""
+    return {session.get(Option, o.option_id).product_id: o
+            for o in session.scalars(select(Observation).where(Observation.run_id == run_id))}
 
 
 def test_one_page_reads_every_item(session, run_id, items):

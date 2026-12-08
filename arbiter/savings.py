@@ -5,12 +5,15 @@ and is assumed to have been bought. For each one:
 
     saved = (Walmart ¢/unit − Amazon cart ¢/unit) × Amazon size × quantity
 
+Walmart is the item's preferred Walmart option; Amazon is the option that went in the cart
+(any size of the item).
+
 (computed from the full prices, so it is exact to the cent)
 
 using that run's prices after coupons, Walmart Cash and card cashback. Amazon is the
 one-time cart price (Subscribe & Save picks are not added to the cart). The result is
 negative when Amazon cost more (a filler move or a manual override). It is $0, with a
-note, when Walmart had no price that day or the units do not compare. Items added to
+note, when Walmart had no price that day or the item is not sold at Walmart. Items added to
 the Walmart cart are the baseline itself and save nothing.
 """
 from __future__ import annotations
@@ -24,8 +27,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arbiter.config import Settings
-from arbiter.db.models import CartPlan, Item, Observation, Run
-from arbiter.evaluate import amazon_cart_offer, sizes, walmart_offer
+from arbiter.db.models import CartPlan, Observation, Option, Run
+from arbiter.evaluate import amazon_cart_offer, option_size, walmart_offer
 from arbiter.pricing.compare import effective, evaluate
 from arbiter.review import local
 
@@ -71,14 +74,17 @@ class SavingsHistory:
         return sum((r.total for r in self.runs), Decimal(0))
 
 
-def item_saving(item: Item, amazon: Observation | None, walmart: Observation | None,
-                qty: int, settings: Settings) -> ItemSaving:
-    a_size, w_size = sizes(item)
-    ev = evaluate(amazon_cart_offer(amazon), walmart_offer(walmart), a_size, w_size,
+def item_saving(amazon_option: Option, amazon: Observation | None, walmart_option: Option | None,
+                walmart: Observation | None, qty: int, settings: Settings) -> ItemSaving:
+    item = amazon_option.product
+    ev = evaluate(amazon_cart_offer(amazon), walmart_offer(walmart if walmart_option else None),
+                  option_size(item, amazon_option), option_size(item, walmart_option),
                   settings.cashback, settings.tiers)
     a, w = ev.amazon_effective_unit, ev.walmart_effective_unit
     note = None
-    if ev.status == "unit_mismatch":
+    if walmart_option is None:
+        saved, note = Decimal(0), "not sold at Walmart"
+    elif ev.status == "unit_mismatch":
         saved, note = Decimal(0), "units do not compare"
     elif a is None:
         saved, note = Decimal(0), "no Amazon price in this run"
@@ -88,7 +94,8 @@ def item_saving(item: Item, amazon: Observation | None, walmart: Observation | N
         # From the full prices, not the rounded per-unit ones: Walmart's price scaled to the
         # Amazon size, minus Amazon's price, both after cashback.
         amazon_paid = effective(ev.amazon_net.amount, settings.cashback.amazon)
-        walmart_same_size = effective(ev.walmart_net.amount, settings.cashback.walmart) * item.amazon_size / item.walmart_size
+        walmart_same_size = (effective(ev.walmart_net.amount, settings.cashback.walmart)
+                             * amazon_option.size / walmart_option.size)
         saved = ((walmart_same_size - amazon_paid) * qty).quantize(CENT, ROUND_HALF_UP)
     return ItemSaving(item.id, item.name, qty, a, w, saved, note)
 
@@ -96,17 +103,18 @@ def item_saving(item: Item, amazon: Observation | None, walmart: Observation | N
 def run_savings(session: Session, run: Run, settings: Settings) -> RunSavings:
     plans = session.scalars(
         select(CartPlan).where(CartPlan.run_id == run.id, CartPlan.store == "amazon", CartPlan.added_ok.is_(True))
-        .order_by(CartPlan.item_id)
+        .order_by(CartPlan.option_id)
     ).all()
     out = RunSavings(run)
     if not plans:
         return out
-    obs: dict[tuple[int, str], Observation] = {}
+    obs: dict[int, Observation] = {}
     for o in session.scalars(select(Observation).where(Observation.run_id == run.id).order_by(Observation.id)):
-        obs[(o.item_id, o.store)] = o
+        obs.setdefault(o.option_id, o)
     for p in plans:
-        item = session.get(Item, p.item_id)
-        out.items.append(item_saving(item, obs.get((p.item_id, "amazon")), obs.get((p.item_id, "walmart")),
+        a_opt = session.get(Option, p.option_id)
+        w_opt = a_opt.product.preferred("walmart")
+        out.items.append(item_saving(a_opt, obs.get(a_opt.id), w_opt, obs.get(w_opt.id) if w_opt else None,
                                      p.qty, settings))
     return out
 

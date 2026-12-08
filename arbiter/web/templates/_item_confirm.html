@@ -32,7 +32,26 @@
 
   {% include "_item_fields.html" %}
 
+  <p class="small muted">The preferred listing at each store is the size you usually buy. Leave a store blank if it does not
+    sell this item; other sizes can be added on the item's page after saving.</p>
+  <div class="grid2">
+    {% for store, label, hint in (('amazon', 'Amazon', 'ASIN or URL'), ('walmart', 'Walmart', 'item ID or URL')) %}
+    <div>
+      <label for="f-{{ store }}">{{ label }} {{ hint }} <span class="muted">(preferred)</span></label>
+      <input type="text" id="f-{{ store }}" name="{{ store }}_listing" value="{{ values.get(store ~ '_listing') or '' }}">
+      <div class="row">
+        <div><label for="f-{{ store }}-size">{{ label }} size</label>
+          <input type="text" id="f-{{ store }}-size" name="{{ store }}_size" inputmode="decimal"
+                 value="{{ values.get(store ~ '_size')|num if values.get(store ~ '_size') not in (none, '') else '' }}"></div>
+        <div><label for="f-{{ store }}-qty">Usual qty</label>
+          <input type="number" id="f-{{ store }}-qty" name="{{ store }}_qty" min="1" style="width:5rem"
+                 value="{{ values.get(store ~ '_qty') or 1 }}"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
   <label style="font-weight:normal"><input type="checkbox" name="sizes_ok" value="1" required>
-    I checked both sizes against the product pages.</label>
+    I checked the sizes against the product pages.</label>
   <p><button type="submit">Save item</button></p>
 </form>

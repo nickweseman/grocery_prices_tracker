@@ -37,74 +37,148 @@ def test_extract_asin_rejects(bad):
         catalog.extract_asin(bad)
 
 
+def _pref(p, store):
+    return p.preferred(store)
+
+
 def test_import_5_item_csv(session):
     res = catalog.import_csv_file(session, FIXTURES / "items_5.csv")
     assert res.ok, res.errors
-    assert (res.added, res.updated) == (5, 0)
-    rows = catalog.list_items(session)
-    assert [r.amazon_asin for r in rows] == ["B00EXAMPL1", "B00EXAMPL2", "B00EXAMPL3", "B00EXAMPL4", "B00EXAMPL5"]
+    assert (res.added, res.updated, res.options_added) == (5, 0, 11)
+    rows = catalog.list_products(session)
+    assert [_pref(r, "amazon").listing_id for r in rows] == ["B00EXAMPL1", "B00EXAMPL2", "B00EXAMPL3", "B00EXAMPL4", "B00EXAMPL5"]
     milk = rows[1]
-    assert milk.walmart_item_id == "10450115" and milk.size_unit == "fl_oz" and milk.default_qty == 2
-    assert rows[2].walmart_item_id == "123456789"
+    assert _pref(milk, "walmart").listing_id == "10450115" and milk.size_unit == "fl_oz" and _pref(milk, "walmart").qty == 2
+    assert _pref(rows[2], "walmart").listing_id == "123456789" and _pref(rows[2], "walmart").role == "preferred"
     coffee = rows[4]
-    assert coffee.active is False and coffee.amazon_size == D("24.2") and coffee.walmart_size == D("30.5")
+    assert coffee.active is False and _pref(coffee, "amazon").size == D("24.2") and _pref(coffee, "walmart").size == D("30.5")
+    other = [o for o in coffee.options if o.role == "other"]
+    assert [(o.store, o.listing_id, o.size) for o in other] == [("walmart", "987654322", D(48))]
     assert rows[0].notes is None and rows[0].category == "Pantry"
-    assert len(catalog.list_items(session, include_inactive=False)) == 4
+    assert len(catalog.list_products(session, include_inactive=False)) == 4
 
 
 def test_reimport_updates_not_duplicates(session):
     catalog.import_csv_file(session, FIXTURES / "items_5.csv")
+    text = catalog.export_csv(session)
+    res = catalog.import_csv(session, text)
+    assert res.ok, res.errors
+    assert (res.added, res.updated, res.options_added, res.options_updated) == (0, 5, 0, 11)
+    assert len(catalog.list_products(session)) == 5
+
+
+def test_reimport_without_ids_matches_listings(session):
+    catalog.import_csv_file(session, FIXTURES / "items_5.csv")
     res = catalog.import_csv_file(session, FIXTURES / "items_5.csv")
-    assert (res.added, res.updated) == (0, 5)
-    assert len(catalog.list_items(session)) == 5
+    # no product_id column: rows group by name into new items, whose listings already belong to the old ones
+    assert not res.ok and any("belongs to item" in e for e in res.errors)
 
 
 def test_export_import_round_trip(session, tmp_path):
     catalog.import_csv_file(session, FIXTURES / "items_5.csv")
     text = catalog.export_csv(session)
     assert text.splitlines()[0] == ",".join(catalog.CSV_COLUMNS)
-    catalog.update_item(session, 1, name="changed")
+    assert len(text.splitlines()) == 12
+    catalog.update_product(session, 1, name="changed")
     res = catalog.import_csv(session, text)
     assert res.ok and res.updated == 5
-    assert catalog.get_item(session, 1).name == "Peanut butter creamy 40 oz"
+    assert catalog.get_product(session, 1).name == "Peanut butter creamy 40 oz"
 
 
 def test_bad_csv_is_all_or_nothing(session):
     text = (
-        "name,amazon_asin,walmart_item_id,amazon_size,walmart_size,size_unit\n"
-        "Good,B00EXAMPL1,111,16,16,oz\n"
-        "Bad unit,B00EXAMPL2,222,16,16,lb\n"
-        "Bad size,B00EXAMPL3,333,-1,16,oz\n"
-        "Dup,B00EXAMPL1,111,16,16,oz\n"
+        "name,size_unit,store,listing_id,size,role\n"
+        "Good,oz,amazon,B00EXAMPL1,16,\n"
+        "Bad unit,lb,amazon,B00EXAMPL2,16,\n"
+        "Bad size,oz,walmart,333,-1,\n"
+        "Dup,oz,amazon,B00EXAMPL1,16,\n"
+        "Two preferred,oz,walmart,444,16,preferred\n"
+        "Two preferred,oz,walmart,445,32,\n"
     )
     res = catalog.import_csv(session, text)
     assert not res.ok
     assert any(e.startswith("line 3:") and "size_unit" in e for e in res.errors)
-    assert any(e.startswith("line 4:") and "amazon_size" in e for e in res.errors)
-    assert any(e.startswith("line 5:") and "duplicate" in e for e in res.errors)
-    assert catalog.list_items(session) == []
+    assert any(e.startswith("line 4:") and "size" in e for e in res.errors)
+    assert any(e.startswith("line 5:") and "also on line 2" in e for e in res.errors)
+    assert any("2 preferred Walmart" in e for e in res.errors)
+    assert catalog.list_products(session) == []
 
 
 def test_csv_unknown_and_missing_columns(session):
-    res = catalog.import_csv(session, "name,amazon_asin,price\nX,B00EXAMPL1,3\n")
+    res = catalog.import_csv(session, "name,listing_id,price\nX,B00EXAMPL1,3\n")
     assert not res.ok
     assert any("unknown columns: price" in e for e in res.errors)
     assert any("missing required columns" in e for e in res.errors)
 
 
+def _eggs(session):
+    return catalog.add_product(session, catalog.ProductIn(name=" Eggs ", size_unit="ct"), [
+        catalog.OptionIn(store="amazon", listing_id="B00EXAMPL4", size="12"),
+        catalog.OptionIn(store="walmart", listing_id="55555555", size="18"),
+    ])
+
+
 def test_crud(session):
-    data = catalog.ItemIn(name=" Eggs ", amazon_asin="B00EXAMPL4", walmart_item_id="55555555",
-                          amazon_size="18", walmart_size="18", size_unit="ct")
-    it = catalog.add_item(session, data)
-    assert it.name == "Eggs" and it.size_unit == "count" and it.active and it.default_qty == 1
-    with pytest.raises(ValueError):
-        catalog.add_item(session, data)
-    catalog.update_item(session, it.id, default_qty=3, walmart_size=D(12))
-    assert catalog.get_item(session, it.id).default_qty == 3
+    it = _eggs(session)
+    assert it.name == "Eggs" and it.size_unit == "count" and it.active
+    assert {(o.store, o.role, o.qty) for o in it.options} == {("amazon", "preferred", 1), ("walmart", "preferred", 1)}
+    with pytest.raises(ValueError, match="already used by item"):
+        _eggs(session)
+    catalog.update_product(session, it.id, notes="XL at Amazon", suggest_larger_threshold="30%")
+    p = catalog.get_product(session, it.id)
+    assert p.notes == "XL at Amazon" and p.suggest_larger_threshold == D("0.3")
     with pytest.raises(ValidationError):
-        catalog.update_item(session, it.id, size_unit="grams")
+        catalog.update_product(session, it.id, size_unit="grams")
     catalog.set_active(session, it.id, False)
-    assert catalog.list_items(session, include_inactive=False) == []
-    catalog.delete_item(session, it.id)
+    assert catalog.list_products(session, include_inactive=False) == []
+    catalog.delete_product(session, it.id)
     with pytest.raises(LookupError):
-        catalog.get_item(session, it.id)
+        catalog.get_product(session, it.id)
+
+
+def test_add_product_needs_a_listing_and_one_preferred_per_store(session):
+    with pytest.raises(ValueError, match="at least one"):
+        catalog.add_product(session, catalog.ProductIn(name="X", size_unit="oz"), [])
+    with pytest.raises(ValueError, match="only one preferred"):
+        catalog.add_product(session, catalog.ProductIn(name="X", size_unit="oz"), [
+            catalog.OptionIn(store="walmart", listing_id="1", size="9"),
+            catalog.OptionIn(store="walmart", listing_id="2", size="16"),
+        ])
+    # one store only is fine
+    p = catalog.add_product(session, catalog.ProductIn(name="Sweet potato", size_unit="oz"),
+                            [catalog.OptionIn(store="walmart", listing_id="3", size="17.27")])
+    assert p.preferred("amazon") is None and p.preferred("walmart").listing_id == "3"
+
+
+def test_options_add_switch_and_remove(session):
+    it = _eggs(session)
+    big = catalog.add_option(session, it.id, catalog.OptionIn(store="walmart", listing_id="66666666", size="36", role="other"))
+    assert big.role == "other" and catalog.get_product(session, it.id).preferred("walmart").listing_id == "55555555"
+    with pytest.raises(ValueError, match="already used by this item"):
+        catalog.add_option(session, it.id, catalog.OptionIn(store="walmart", listing_id="66666666", size="36"))
+    # making a listing preferred turns the store's old preferred listing into an other size
+    catalog.update_option(session, big.id, role="preferred")
+    p = catalog.get_product(session, it.id)
+    assert p.preferred("walmart").id == big.id
+    assert [o.role for o in p.options_at("walmart") if o.listing_id == "55555555"] == ["other"]
+    # an inactive preferred listing does not count
+    catalog.update_option(session, big.id, active=False)
+    assert catalog.get_product(session, it.id).preferred("walmart") is None
+    catalog.delete_option(session, big.id)
+    assert {o.listing_id for o in catalog.get_product(session, it.id).options} == {"B00EXAMPL4", "55555555"}
+    amazon = catalog.get_product(session, it.id).preferred("amazon")
+    catalog.delete_option(session, amazon.id)
+    only = catalog.get_product(session, it.id).options[0]
+    with pytest.raises(ValueError, match="only listing"):
+        catalog.delete_option(session, only.id)
+
+
+def test_tracked_options(session):
+    it = _eggs(session)
+    catalog.add_option(session, it.id, catalog.OptionIn(store="walmart", listing_id="66666666", size="36",
+                                                        role="other", active=False))
+    other = catalog.add_product(session, catalog.ProductIn(name="Off", size_unit="oz", active=False),
+                                [catalog.OptionIn(store="amazon", listing_id="B00EXAMPL9", size="1")])
+    assert [o.listing_id for o in catalog.tracked_options(session)] == ["B00EXAMPL4", "55555555"]
+    assert [o.listing_id for o in catalog.tracked_options(session, [other.id])] == ["B00EXAMPL9"]
+    assert [o.listing_id for o in catalog.tracked_options(session, store="walmart")] == ["55555555"]

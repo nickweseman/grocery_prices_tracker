@@ -6,8 +6,8 @@
     {% if both %}Walmart prices come from this file; Edge opens on this computer for Amazon only.
     {% else %}Walmart prices come from this file; the browser is not opened.{% endif %}
     {% if missing %}
-      <div class="small warn" style="margin-top:.3rem">{{ missing|length }} of your {{ tracked }} tracked items are not in the file:
-        {% for i in missing %}<a href="/items/{{ i.id }}">{{ i.name }}</a> ({{ i.walmart_item_id }}){% if not loop.last %}, {% endif %}{% endfor %}.
+      <div class="small warn" style="margin-top:.3rem">{{ missing|length }} of your {{ tracked }} tracked Walmart listings are not in the file:
+        {% for o in missing %}<a href="/items/{{ o.product_id }}">{{ o.product.name }}</a> ({{ o.listing_id }}{% if o.role != 'preferred' %}, other size{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}.
         Add them to your Walmart List on walmart.com, or check the Walmart ID on the item.</div>
     {% endif %}
     {% for w in read.warnings %}<div class="small warn">{{ w }}</div>{% endfor %}

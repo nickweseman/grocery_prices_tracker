@@ -5,11 +5,10 @@ import pytest
 from sqlalchemy import select
 
 from arbiter.db.models import Evaluation, Observation, Run
-from arbiter.items import ItemIn, add_item
 from arbiter.pricecheck import run_price_check
 from arbiter.stores.base import ParseError
 from arbiter.stores.walmart_file import file_date, parse_walmart_list_file
-from tests.conftest import D, FIXTURES
+from tests.conftest import D, FIXTURES, add_pair, opt
 
 REAL = FIXTURES / "Walmart-List-2026-12-07.tsv"
 TODAY = date(2026, 12, 7)
@@ -71,14 +70,15 @@ def test_walmart_only_run_from_file_opens_no_browser(session, settings, tmp_path
     def no_browser(*a, **k):
         raise AssertionError("a Walmart run from a file must not open the browser")
     monkeypatch.setattr(profile, "open_profile", no_browser)
-    raspberries = add_item(session, ItemIn(name="Raspberries", amazon_asin="B00EXAMPL1", walmart_item_id="10543665",
-                                           amazon_size=D(12), walmart_size=D(12), size_unit="oz"))
-    gone = add_item(session, ItemIn(name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
-                                    amazon_size=D(1), walmart_size=D(1), size_unit="oz"))
+    raspberries = add_pair(session, name="Raspberries", amazon_asin="B00EXAMPL1", walmart_item_id="10543665",
+                           amazon_size=D(12), walmart_size=D(12), size_unit="oz")
+    gone = add_pair(session, name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
+                    amazon_size=D(1), walmart_size=D(1), size_unit="oz")
     res = run_price_check(session, settings, {}, stores=["walmart"], data_dir=tmp_path,
                           walmart_list=real(), walmart_source=REAL.name)
     assert res.status == "completed" and res.stores[0].read == 1 and res.stores[0].failed == 1
-    obs = {o.item_id: o for o in session.scalars(select(Observation).where(Observation.run_id == res.run_id))}
+    obs = {o.option_id: o for o in session.scalars(select(Observation).where(Observation.run_id == res.run_id))}
+    raspberries, gone = opt(raspberries, "walmart"), opt(gone, "walmart")
     assert obs[raspberries.id].list_price == D("3.96") and obs[raspberries.id].parse_warnings is None
     assert "not on the Walmart list" in obs[gone.id].parse_warnings
     assert session.get(Run, res.run_id).finished_at is not None

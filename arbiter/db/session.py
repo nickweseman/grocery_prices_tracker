@@ -37,9 +37,49 @@ def alembic_config(path: Path | str) -> Config:
     return cfg
 
 
+def pending_migrations(path: Path | str) -> bool:
+    """True when an existing database is behind the latest migration."""
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    engine = create_engine(db_url(path))
+    try:
+        with engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+    finally:
+        engine.dispose()
+    return current != ScriptDirectory.from_config(alembic_config(path)).get_current_head()
+
+
+def backup_copy(path: Path | str, prefix: str) -> Path:
+    """Copy the database to <db folder>/backups/<prefix><timestamp>.db with SQLite's backup API."""
+    import sqlite3
+    from datetime import datetime
+
+    path = Path(path)
+    dest = path.parent / "backups" / f"{prefix}{datetime.now():%Y%m%d-%H%M%S}.db"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        out = sqlite3.connect(dest)
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    finally:
+        src.close()
+    return dest
+
+
 def upgrade(path: Path | str = DEFAULT_DB_PATH) -> None:
-    """Bring the database to the latest migration (creates it if missing)."""
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    """Bring the database to the latest migration (creates it if missing).
+
+    An existing database with pending migrations is copied to backups/before-migration-*.db
+    first; those copies are never deleted automatically."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > 0 and pending_migrations(path):
+        backup_copy(path, "before-migration-")
     command.upgrade(alembic_config(path), "head")
 
 

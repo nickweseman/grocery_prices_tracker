@@ -11,15 +11,15 @@
 <div class="panel">
   <ol class="small" style="margin-top:0">
     <li>On walmart.com, add the product to your Walmart List (the list in <code>config.yaml</code>). Daily runs read Walmart prices from that list only.</li>
-    <li>Paste the Amazon and Walmart product links below and click <b>Fetch details</b>. Edge opens on this computer to read
-      the Amazon page once. Walmart is not opened.</li>
-    <li>Type the Walmart size, check both sizes and save.</li>
+    <li>Paste the Amazon and Walmart links for the size you usually buy (leave one blank if that store does not sell it) and click
+      <b>Fetch details</b>. Edge opens on this computer to read the Amazon page once. Walmart is not opened.</li>
+    <li>Type the Walmart size, check the sizes and save. Add other sizes on the item's page afterwards.</li>
   </ol>
   <form hx-post="/items/fetch" hx-target="#fetch" hx-swap="innerHTML" class="stack">
     <label for="amazon">Amazon URL or ASIN</label>
-    <input type="text" id="amazon" name="amazon" required placeholder="https://www.amazon.com/dp/…">
+    <input type="text" id="amazon" name="amazon" placeholder="https://www.amazon.com/dp/…">
     <label for="walmart">Walmart URL or item ID</label>
-    <input type="text" id="walmart" name="walmart" required placeholder="https://www.walmart.com/ip/…">
+    <input type="text" id="walmart" name="walmart" placeholder="https://www.walmart.com/ip/…">
     <p class="row">
       <button type="submit">Fetch details</button>
       <button type="submit" class="secondary" name="manual" value="1">Enter details by hand</button>

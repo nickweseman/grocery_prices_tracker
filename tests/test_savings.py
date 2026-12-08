@@ -5,20 +5,21 @@ import pytest
 from fastapi.testclient import TestClient
 
 from arbiter.db.models import CartPlan
-from arbiter.items import ItemIn, add_item
 from arbiter.savings import run_savings, savings_history
-from tests.conftest import D
+from tests.conftest import D, add_pair, opt
 from tests.test_evaluate import SEL, make_run, obs
 
 
 def milk(s, **kw):
-    return add_item(s, ItemIn(name=kw.pop("name", "Milk"), amazon_asin=kw.pop("asin", "B00EXAMPL1"),
-                              walmart_item_id=kw.pop("wid", "111"), amazon_size=D(128), walmart_size=D(128),
-                              size_unit="fl_oz", **kw))
+    return add_pair(s, name=kw.pop("name", "Milk"), amazon_asin=kw.pop("asin", "B00EXAMPL1"),
+                    walmart_item_id=kw.pop("wid", "111"), amazon_size=D(128), walmart_size=D(128),
+                    size_unit="fl_oz", **kw)
 
 
-def cart(s, run, item, store="amazon", qty=1, added_ok=True):
-    s.add(CartPlan(run_id=run.id, item_id=item.id, store=store, qty=qty, source="approved", added_ok=added_ok))
+def cart(s, run, item, store="amazon", qty=1, added_ok=True, option=None):
+    option = option or opt(item, store)
+    s.add(CartPlan(run_id=run.id, option_id=option.id, store=option.store, qty=qty, source="approved",
+                   added_ok=added_ok))
     s.commit()
 
 
@@ -30,8 +31,8 @@ def expected(settings, amazon, walmart, size, qty):
 
 
 def test_different_sizes_compare_the_same_amount(session, settings):
-    item = add_item(session, ItemIn(name="Strawberries", amazon_asin="B00EXAMPL1", walmart_item_id="111",
-                                    amazon_size=D(16), walmart_size=D(32), size_unit="oz"))
+    item = add_pair(session, name="Strawberries", amazon_asin="B00EXAMPL1", walmart_item_id="111",
+                    amazon_size=D(16), walmart_size=D(32), size_unit="oz")
     run = make_run(session)
     obs(session, run, item, "amazon", "3.00")
     obs(session, run, item, "walmart", "8.00")  # 32 oz: 16 oz of it costs half
@@ -40,6 +41,28 @@ def test_different_sizes_compare_the_same_amount(session, settings):
     a = D("3.00") * (1 - settings.cashback.amazon)
     w_half = D("8.00") * (1 - settings.cashback.walmart) / 2
     assert i.saved == (w_half - a).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+def test_larger_amazon_size_compares_with_the_preferred_walmart_size(session, settings):
+    item = add_pair(session, name="Berries", amazon_asin="B00EXAMPL1", walmart_item_id="111", amazon_size=D(16),
+                    walmart_size=D(16), size_unit="oz", others=[("amazon", "B00EXAMPL9", D(48))])
+    run = make_run(session)
+    obs(session, run, item, "walmart", "4.00")
+    big = opt(item, "amazon", role="other")
+    obs(session, run, item, "amazon", "9.00", option=big)
+    cart(session, run, item, option=big)  # the user switched the row to the 48 oz bag
+    [i] = run_savings(session, run, settings).items
+    w_for_48 = D("4.00") * (1 - settings.cashback.walmart) * 3
+    assert i.saved == (w_for_48 - D("9.00") * (1 - settings.cashback.amazon)).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+def test_item_not_sold_at_walmart_saves_nothing(session, settings):
+    item = add_pair(session, name="Amazon only", amazon_asin="B00EXAMPL1", walmart_item_id=None, amazon_size=D(16))
+    run = make_run(session)
+    obs(session, run, item, "amazon", "3.00")
+    cart(session, run, item)
+    [i] = run_savings(session, run, settings).items
+    assert i.saved == 0 and i.note == "not sold at Walmart"
 
 
 def test_amazon_cart_item_saves_the_walmart_difference(session, settings):

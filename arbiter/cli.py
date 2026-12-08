@@ -38,62 +38,75 @@ def db_upgrade(db: Path = DbOpt):
     typer.echo(f"Database is up to date: {db}")
 
 
+def _size(o) -> str:
+    return f"{o.size.normalize():f}" + (f" x{o.qty}" if o.qty != 1 else "")
+
+
 @items_app.command("list")
 def items_list(
     db: Path = DbOpt,
     active_only: bool = typer.Option(False, "--active-only"),
     search: Optional[str] = typer.Option(None, "--search", "-s"),
 ):
-    """List items."""
+    """List items with their preferred listings."""
     with open_session(db) as s:
-        rows = catalog.list_items(s, include_inactive=not active_only, search=search)
+        rows = catalog.list_products(s, include_inactive=not active_only, search=search)
         if not rows:
             typer.echo("No items.")
             return
-        typer.echo(f"{'ID':>4}  {'ACT':3}  {'ASIN':10}  {'WALMART':>12}  {'AMZ SIZE':>9}  {'WMT SIZE':>9}  {'UNIT':5}  {'QTY':>3}  NAME")
+        typer.echo(f"{'ID':>4}  {'ACT':3}  {'AMAZON':10} {'SIZE':>7}  {'WALMART':>12} {'SIZE':>7}  {'UNIT':5}  {'OTHER':>5}  NAME")
         for it in rows:
+            a, w = it.preferred("amazon"), it.preferred("walmart")
+            others = sum(1 for o in it.options if o.role != "preferred")
             typer.echo(
-                f"{it.id:>4}  {'yes' if it.active else 'no':3}  {it.amazon_asin:10}  {it.walmart_item_id:>12}  "
-                f"{it.amazon_size:>9}  {it.walmart_size:>9}  {it.size_unit:5}  {it.default_qty:>3}  {it.name}"
+                f"{it.id:>4}  {'yes' if it.active else 'no':3}  {a.listing_id if a else '-':10} {_size(a) if a else '':>7}  "
+                f"{w.listing_id if w else '-':>12} {_size(w) if w else '':>7}  {it.size_unit:5}  {others:>5}  {it.name}"
             )
 
 
 @items_app.command("show")
 def items_show(item_id: int, db: Path = DbOpt):
-    """Show one item."""
+    """Show one item and its store listings."""
     with open_session(db) as s:
         try:
-            it = catalog.get_item(s, item_id)
+            it = catalog.get_product(s, item_id)
         except LookupError as e:
             _fail(str(e))
-        for c in catalog.CSV_COLUMNS:
-            typer.echo(f"{c:16} {getattr(it, c)}")
+        for c in ("id", *catalog.PRODUCT_FIELDS, "created_at"):
+            typer.echo(f"{c:26} {getattr(it, c)}")
+        typer.echo("listings:")
+        for o in it.options:
+            typer.echo(f"  option {o.id:>4}  {o.store:7} {o.listing_id:>12}  size {_size(o):>8}  {o.role:9}"
+                       f"{'' if o.active else '  (inactive)'}")
 
 
 @items_app.command("add")
 def items_add(
     name: str = typer.Option(..., "--name"),
-    amazon: str = typer.Option(..., "--amazon", help="Amazon ASIN or product URL"),
-    walmart: str = typer.Option(..., "--walmart", help="Walmart item ID or product URL"),
-    amazon_size: Decimal = typer.Option(..., "--amazon-size", parser=Decimal),
-    walmart_size: Decimal = typer.Option(..., "--walmart-size", parser=Decimal),
     unit: str = typer.Option(..., "--unit", help="oz, fl_oz or count"),
+    amazon: Optional[str] = typer.Option(None, "--amazon", help="Preferred Amazon ASIN or product URL"),
+    amazon_size: Optional[Decimal] = typer.Option(None, "--amazon-size", parser=Decimal),
+    walmart: Optional[str] = typer.Option(None, "--walmart", help="Preferred Walmart item ID or product URL"),
+    walmart_size: Optional[Decimal] = typer.Option(None, "--walmart-size", parser=Decimal),
+    qty: int = typer.Option(1, "--qty", help="Usual quantity of each listing"),
     category: Optional[str] = typer.Option(None, "--category"),
-    qty: int = typer.Option(1, "--qty"),
     notes: Optional[str] = typer.Option(None, "--notes"),
     db: Path = DbOpt,
 ):
-    """Add an item pair (sizes in base units: oz, fl_oz or total count)."""
+    """Add an item with its preferred listing at one or both stores (sizes in the unit: oz, fl_oz or total count)."""
     try:
-        data = catalog.ItemIn(
-            name=name, amazon_asin=amazon, walmart_item_id=walmart, amazon_size=amazon_size,
-            walmart_size=walmart_size, size_unit=unit, category=category, default_qty=qty, notes=notes,
-        )
+        data = catalog.ProductIn(name=name, size_unit=unit, category=category, notes=notes)
+        options = []
+        for store, listing, size in (("amazon", amazon, amazon_size), ("walmart", walmart, walmart_size)):
+            if listing:
+                if size is None:
+                    _fail(f"--{store}-size is required with --{store}")
+                options.append(catalog.OptionIn(store=store, listing_id=listing, size=size, qty=qty))
     except ValidationError as e:
         _fail(_fmt_validation(e))
     with open_session(db) as s:
         try:
-            it = catalog.add_item(s, data)
+            it = catalog.add_product(s, data, options)
         except ValueError as e:
             _fail(str(e))
         typer.echo(f"Added item {it.id}: {it.name}")
@@ -103,29 +116,88 @@ def items_add(
 def items_edit(
     item_id: int,
     name: Optional[str] = typer.Option(None, "--name"),
-    amazon: Optional[str] = typer.Option(None, "--amazon"),
-    walmart: Optional[str] = typer.Option(None, "--walmart"),
-    amazon_size: Optional[Decimal] = typer.Option(None, "--amazon-size", parser=Decimal),
-    walmart_size: Optional[Decimal] = typer.Option(None, "--walmart-size", parser=Decimal),
     unit: Optional[str] = typer.Option(None, "--unit"),
     category: Optional[str] = typer.Option(None, "--category"),
-    qty: Optional[int] = typer.Option(None, "--qty"),
     notes: Optional[str] = typer.Option(None, "--notes"),
+    larger: Optional[str] = typer.Option(None, "--suggest-larger", help="e.g. 0.25 or 25%; 'default' to clear"),
+    smaller: Optional[str] = typer.Option(None, "--suggest-smaller", help="e.g. 0 or 0%; 'default' to clear"),
     db: Path = DbOpt,
 ):
-    """Change fields of an item."""
+    """Change an item's own fields (listings: see option-add / option-edit)."""
     with open_session(db) as s:
         try:
-            it = catalog.update_item(
-                s, item_id, name=name, amazon_asin=amazon, walmart_item_id=walmart,
-                amazon_size=amazon_size, walmart_size=walmart_size, size_unit=unit,
-                category=category, default_qty=qty, notes=notes,
-            )
+            it = catalog.get_product(s, item_id)
+            if larger == "default":
+                it.suggest_larger_threshold, larger = None, None
+            if smaller == "default":
+                it.suggest_smaller_threshold, smaller = None, None
+            it = catalog.update_product(s, item_id, name=name, size_unit=unit, category=category, notes=notes,
+                                        suggest_larger_threshold=larger, suggest_smaller_threshold=smaller)
         except ValidationError as e:
             _fail(_fmt_validation(e))
         except (LookupError, ValueError) as e:
             _fail(str(e))
         typer.echo(f"Updated item {it.id}: {it.name}")
+
+
+@items_app.command("option-add")
+def option_add(
+    item_id: int,
+    store: str = typer.Option(..., "--store", help="amazon or walmart"),
+    listing: str = typer.Option(..., "--listing", help="ASIN, Walmart item ID or product URL"),
+    size: Decimal = typer.Option(..., "--size", parser=Decimal),
+    qty: int = typer.Option(1, "--qty"),
+    role: str = typer.Option("other", "--role", help="preferred or other"),
+    db: Path = DbOpt,
+):
+    """Add a store listing (another size, or a store not listed yet) to an item."""
+    with open_session(db) as s:
+        try:
+            o = catalog.add_option(s, item_id, catalog.OptionIn(store=store, listing_id=listing, size=size,
+                                                                qty=qty, role=role))
+        except ValidationError as e:
+            _fail(_fmt_validation(e))
+        except (LookupError, ValueError) as e:
+            _fail(str(e))
+        typer.echo(f"Added option {o.id} to item {item_id}: {o.store} {o.listing_id}, {o.role}")
+
+
+@items_app.command("option-edit")
+def option_edit(
+    option_id: int,
+    size: Optional[Decimal] = typer.Option(None, "--size", parser=Decimal),
+    qty: Optional[int] = typer.Option(None, "--qty"),
+    role: Optional[str] = typer.Option(None, "--role", help="preferred or other"),
+    active: Optional[bool] = typer.Option(None, "--active/--inactive"),
+    db: Path = DbOpt,
+):
+    """Change one listing's size, quantity, role or active flag."""
+    with open_session(db) as s:
+        try:
+            o = catalog.update_option(s, option_id, size=size, qty=qty, role=role, active=active)
+        except ValidationError as e:
+            _fail(_fmt_validation(e))
+        except (LookupError, ValueError) as e:
+            _fail(str(e))
+        typer.echo(f"Updated option {o.id}: {o.store} {o.listing_id}, size {o.size}, {o.role}")
+
+
+@items_app.command("option-remove")
+def option_remove(
+    option_id: int,
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation"),
+    db: Path = DbOpt,
+):
+    """Remove a listing from its item, with its price history."""
+    with open_session(db) as s:
+        try:
+            o = catalog.get_option(s, option_id)
+            if not yes:
+                typer.confirm(f"Remove {o.store} listing {o.listing_id} from {o.product.name} and its history?", abort=True)
+            catalog.delete_option(s, option_id)
+        except (LookupError, ValueError) as e:
+            _fail(str(e))
+        typer.echo(f"Removed option {option_id}")
 
 
 @items_app.command("deactivate")
@@ -159,18 +231,18 @@ def items_delete(
     """Delete an item and all of its price history."""
     with open_session(db) as s:
         try:
-            it = catalog.get_item(s, item_id)
+            it = catalog.get_product(s, item_id)
         except LookupError as e:
             _fail(str(e))
         if not yes:
-            typer.confirm(f"Delete item {it.id} ({it.name}) and all its history?", abort=True)
-        catalog.delete_item(s, item_id)
+            typer.confirm(f"Delete item {it.id} ({it.name}), its listings and all their history?", abort=True)
+        catalog.delete_product(s, item_id)
         typer.echo(f"Deleted item {item_id}")
 
 
 @items_app.command("import")
 def items_import(file: Path = typer.Argument(..., exists=True, dir_okay=False), db: Path = DbOpt):
-    """Import items from a CSV with the same columns as the items table."""
+    """Import items from the per-listing CSV (the format `items export` writes)."""
     with open_session(db) as s:
         res = catalog.import_csv_file(s, file)
     if not res.ok:
@@ -178,7 +250,8 @@ def items_import(file: Path = typer.Argument(..., exists=True, dir_okay=False), 
         for e in res.errors:
             typer.secho(f"  {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
-    typer.echo(f"Imported {res.added} new, {res.updated} updated.")
+    typer.echo(f"Imported {res.added} new, {res.updated} updated item(s); "
+               f"{res.options_added} listing(s) added, {res.options_updated} updated.")
 
 
 @items_app.command("export")
@@ -186,7 +259,7 @@ def items_export(
     file: Optional[Path] = typer.Argument(None, help="Output file (stdout if omitted)"),
     db: Path = DbOpt,
 ):
-    """Export all items as CSV."""
+    """Export all items as CSV, one row per store listing."""
     with open_session(db) as s:
         text = catalog.export_csv(s)
     if file is None:
@@ -234,13 +307,14 @@ def _money(v) -> str:
 
 def _print_run_table(s, run_id: int) -> None:
     from sqlalchemy import select as sa_select
-    from arbiter.db.models import Item, Observation
+    from arbiter.db.models import Observation, Option, Product
 
     rows = s.execute(
-        sa_select(Observation, Item).join(Item, Item.id == Observation.item_id)
-        .where(Observation.run_id == run_id).order_by(Item.id, Observation.store)
+        sa_select(Observation, Option, Product).join(Option, Option.id == Observation.option_id)
+        .join(Product, Product.id == Option.product_id)
+        .where(Observation.run_id == run_id).order_by(Product.id, Option.store, Option.id)
     ).all()
-    for obs, item in rows:
+    for obs, opt, item in rows:
         if not obs.available:
             detail = "not available"
         else:
@@ -257,7 +331,8 @@ def _print_run_table(s, run_id: int) -> None:
             if obs.sold_by:
                 parts.append(f"sold by {obs.sold_by[:40]!r}")
             detail = ", ".join(parts)
-        typer.echo(f"  [{item.id:>3}] {obs.store:7} {item.name[:32]:32}  {detail}")
+        size = f"{opt.size.normalize():f}"
+        typer.echo(f"  [{item.id:>3}] {obs.store:7} {item.name[:28]:28} {size:>6}  {detail}")
         if obs.parse_warnings:
             for w in json.loads(obs.parse_warnings):
                 typer.secho(f"{'':16}! {w}", fg=typer.colors.YELLOW)
@@ -358,7 +433,7 @@ def evaluate(
 @app.command("fetch-item", hidden=True)
 def fetch_item_cmd(
     amazon: str = typer.Option(..., "--amazon"),
-    walmart: str = typer.Option(..., "--walmart"),
+    walmart: str = typer.Option("", "--walmart"),
     out: Path = typer.Option(..., "--out"),
     config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
 ):
@@ -368,7 +443,8 @@ def fetch_item_cmd(
     from arbiter.stores.base import load_selectors
 
     try:
-        asin, wid = catalog.extract_asin(amazon), catalog.extract_walmart_id(walmart)
+        asin = catalog.extract_asin(amazon)
+        wid = catalog.extract_walmart_id(walmart) if walmart.strip() else ""
     except ValueError as e:
         _fail(str(e))
     settings = load_settings(config)
