@@ -233,7 +233,7 @@ There is no dollar minimum: a 10% edge on a $2 item is a Strong Buy.
 
 **Historical tier (is this a good price for this item)**
 
-- Series used: the winning store's effective unit price for this item, one point per run in which it was available.
+- Series used: the winning store's effective unit price for this item, one point per run in which it was available. Each run contributes its own winner's price, whichever store won that run (clarified and approved 2026-12-08), so the series is the price the user would have paid in each run.
 - Hidden (badge shows "Building history, n/8") until the series has `hist_min_obs` points (default 8); n counts today's point plus past points in the window.
 - Percentile = (past points above today's price + half of past points equal to today's price) ÷ number of past points. Today's point is not part of the comparison set. Ties count half so a price that never changes lands at 50% (Typical), not Great or High.
 
@@ -270,7 +270,7 @@ Every evaluated item appears on one review screen; nothing reaches a cart until 
 | Walmart | Net price, size, ¢/oz, Walmart Cash note |
 | Edge | Percent, after cashback |
 | Cross-store | Strong Buy, Buy or Neutral badge |
-| History | Great, Typical, High, All-time low or "Building history" badge, with a 90-day sparkline |
+| History | Great, Typical, High, All-time low or "Building history" badge, with a 90-day sparkline (a small SVG drawn by the server, not Chart.js: approved 2026-12-08) |
 | Qty | Defaults to the chosen option's `qty`; editable |
 
 **Sections below the table**
@@ -382,7 +382,7 @@ Headed is the default and the only tested mode for now. `--headless` (or `headle
 
 ## Web app pages
 
-The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only, answers only to `127.0.0.1`/`localhost` host names, and refuses state-changing requests from other websites. HTMX is served from the app's own static files.
+The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only, answers only to `127.0.0.1`/`localhost` host names, and refuses state-changing requests from other websites. HTMX and Chart.js (4.6.3, `chart.umd.min.js`, SHA-256 `aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8`) are served from the app's own static files.
 
 Browser work started from the web app ("Run now", the Add form's fetch, "Open browser profile") runs as a separate `arbiter` process that takes the same run lock as the CLI, so the web app, the CLI and the scheduled task never drive the browser profile at once.
 
@@ -394,7 +394,7 @@ Browser work started from the web app ("Run now", the Add form's fetch, "Open br
 | Item detail | Price-history chart (effective ¢/oz at each store over time), current tiers, all observations, product links |
 | Runs | List of past runs with status, duration, counts per tier, estimated savings, and the log and savings for each |
 | Savings | Estimated savings against buying at Walmart: total to date, by month, by run (see Estimated savings) |
-| Settings | Every config value from the next section, editable, with a "Reset to default" per field |
+| Settings | Every config value from the next section, editable, with a "Reset to default" per field. Saving writes only the changed values into `config.yaml` with ruamel.yaml so its comments and layout stay (approved 2026-12-08), and offers "Re-evaluate all runs" when a change affects winners, tiers or size suggestions |
 
 Live progress: while a run is in progress, the Review page shows a progress bar (store, item n of N) fed by polling a `/runs/current` endpoint every 3 seconds.
 
@@ -469,7 +469,7 @@ One bad page never stops a run: each item is read in isolation, failures are rec
 **Logging**
 
 - Structured JSON logs per run in `data/logs/run-<id>.jsonl`, plus a readable summary in the Runs page.
-- On any per-item failure, save a screenshot and the page HTML to `data/debug/<run-id>/`; keep debug files for 14 days.
+- On any per-item failure, save a screenshot and the page HTML to `data/debug/<run-id>/`; keep debug files for 14 days. Run folders whose newest file is older than that are deleted at the start of each run and by `arbiter clean-debug` (`--dry-run` lists them); other folders under `data/debug` and the rest of `data/` are never touched.
 - Logs never contain cookies, passwords or full account pages. Of the delivery address, only the ZIP code is logged.
 - Saved pages used as test fixtures are scrubbed with `tests/tools/make_fixture.py`: scripts other than JSON data removed, Walmart page data cut down to the product and list items, session/CSRF tokens and customer IDs blanked, and the user's name and address replaced. The tool refuses to write a fixture that still contains a replaced value.
 
@@ -490,7 +490,7 @@ Build in seven phases, each ending in something the user can run and check; do n
 - **Phase 3: Web app: review, items, runs.** FastAPI pages for Review, Items (with the Add form that pre-fills from product pages), Item detail and Runs; "Run now" with live progress. Done when: the user can add an item by pasting two URLs and see a full run on the review screen.
 - **Phase 3.5: Size options.** Products and options in place of item pairs, migrated from the user's approved `catalog/product-groups.csv`; each listing read once per run; size suggestions and the row's size switch on the review screen; options on the Add form, item page and CSV; ignored notes and savings by option. Done when: the migration keeps every item, option and observation (apart from the reported duplicate reads) and `arbiter evaluate --all` matches the old winners for ungrouped items; unit tests cover larger and smaller suggestions at, just below and above their thresholds (a smaller size at the same unit price is suggested), per-item thresholds, preferred size unavailable at both stores, an item with no other sizes and an item sold at one store only; a full run shows one row per item and a grouped item (frozen blueberries) can be switched to another size.
 - **Phase 4: Cart step and filler pass.** Approval flow, filler algorithm (including size-switch suggestions) and confirmation panel, coupon clipping, add-to-cart for both stores, cart read-back, dry-run mode. Done when: a dry run produces the expected plan, then a live run puts exactly the approved items in both carts with no duplicates on a second run. **Done 2026-12-08** (approved by the user on run 11). Since the carts are filled from links the user opens, coupon clipping and cart read-back are done by the user (see "Adding to carts").
-- **Phase 5: Schedule and notifications** (rewritten 2026-12-08, approved: Walmart's bot check rules out an unattended Walmart read). `arbiter schedule install` / `remove`, the 6:00 AM Amazon-only task, the web app at logon, the Amazon blocked retry, the Walmart export pickup (adds the user's bookmarklet export to that morning's run; `arbiter attach-walmart`), the waiting-for-Walmart banner, toasts (Amazon ready, review ready, signed out). Done when: on three consecutive mornings the scheduled Amazon read has finished with its toast by 7:30 AM, and each morning, after the user's bookmarklet export, the review shows both stores within one minute with no upload click.
+- **Phase 5: Schedule and notifications** (rewritten 2026-12-08, approved: Walmart's bot check rules out an unattended Walmart read). `arbiter schedule install` / `remove`, the 6:00 AM Amazon-only task, the web app at logon, the Amazon blocked retry, the Walmart export pickup (adds the user's bookmarklet export to that morning's run; `arbiter attach-walmart`), the waiting-for-Walmart banner, toasts (Amazon ready, review ready, signed out). Done when: on three consecutive mornings the scheduled Amazon read has finished with its toast by 7:30 AM, and each morning, after the user's bookmarklet export, the review shows both stores within one minute with no upload click. **Done 2026-12-08** (the user marked it complete once built and installed, to move on to Phase 6; the three-morning check is still to be watched in daily use).
 - **Phase 6: History and polish.** Historical tiers, sparklines and charts, All-time low marker, Settings page, debug-file cleanup. Done when: an item with 8 or more observations shows a historical tier that matches a hand calculation.
 
 **Suggested project layout**

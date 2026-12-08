@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% set active = 'settings' %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="small muted">These are the values in <code>config.yaml</code>. Saving writes only the values you changed and keeps
+  the file's comments. A comment that quotes a value (for example "flag changes over 50%") is not updated with it.</p>
+
+{% if errors %}
+  <div class="note bad" role="alert"><b>Not saved.</b> {% if errors.settings %}{{ errors.settings }}{% else %}Fix the
+    values marked below.{% endif %}</div>
+{% elif saved is not none %}
+  <div class="note">{% if saved %}Saved {{ saved }} change{{ 's' if saved != 1 }} to config.yaml.{% else %}Nothing changed.{% endif %}</div>
+{% endif %}
+{% if reevaluated %}
+  <div class="note">Re-evaluated {{ reevaluated }} run{{ 's' if reevaluated != '1' }} with the current settings.</div>
+{% endif %}
+{% if reeval %}
+  <div class="note warn">
+    {% if busy %}<b>A price check is running.</b> Re-evaluate once it has finished.<br>{% endif %}
+    The change affects winners, tiers or size suggestions. New runs use it; past runs keep their old badges
+    until they are evaluated again.
+    <form method="post" action="/settings/reevaluate" style="display:inline">
+      <button type="submit">Re-evaluate all runs</button>
+    </form>
+    <span class="small">(the same as <code>arbiter evaluate --all</code>)</span>
+  </div>
+{% endif %}
+
+<form method="post" action="/settings" id="settings-form">
+{% for section, group in sections %}
+  <h2>{{ titles.get(section, section|title) }}</h2>
+  {% if errors[section] %}<div class="note bad">{{ errors[section] }}</div>{% endif %}
+  <table class="settings">
+    <colgroup><col style="width:15rem"><col style="width:23rem"><col><col style="width:19rem"></colgroup>
+    <tbody>
+    {% for f in group %}
+      {% set v = values[f.name] %}
+      {% set err = errors[f.name] %}
+      <tr{% if err %} class="has-error"{% endif %}>
+        <th scope="row"><label for="f-{{ f.name }}"><code>{{ f.key }}</code></label></th>
+        <td class="setting-input">
+          {% if f.kind == 'bool' %}
+            <input type="checkbox" id="f-{{ f.name }}" name="{{ f.name }}" value="1" {% if v %}checked{% endif %}>
+          {% elif f.kind == 'choices' %}
+            <span id="f-{{ f.name }}">
+            {% for c, label in preselect_choices %}
+              <label style="font-weight:normal;margin-right:.6rem"><input type="checkbox" name="{{ f.name }}" value="{{ c }}"
+                {% if c in v %}checked{% endif %}> {{ label }}</label>
+            {% endfor %}
+            </span>
+          {% elif f.kind == 'range' %}
+            <input type="text" id="f-{{ f.name }}" name="{{ f.name }}" value="{{ v[0] if v|length > 0 }}" size="5" inputmode="decimal" aria-label="{{ f.key }} minimum">
+            to
+            <input type="text" name="{{ f.name }}" value="{{ v[1] if v|length > 1 }}" size="5" inputmode="decimal" aria-label="{{ f.key }} maximum">
+          {% else %}
+            <input type="text" id="f-{{ f.name }}" name="{{ f.name }}" value="{{ v }}"
+              size="{{ 60 if f.section == 'walmart' or f.key == 'profile_dir' else 12 }}">
+          {% endif %}
+          {% if err %}<div class="small bad">{{ err }}</div>{% endif %}
+        </td>
+        <td class="small muted">{{ f.help }}</td>
+        <td class="small muted nowrap">
+          Default: {% if f.kind == 'range' %}{{ defaults[f.name]|join('–') }}{% elif f.kind == 'choices' %}{{ defaults[f.name]|map('replace', '_', ' ')|join(', ') or 'none' }}{% elif f.kind == 'bool' %}{{ 'on' if defaults[f.name] else 'off' }}{% else %}{{ defaults[f.name] or '(empty)' }}{% endif %}
+          <button type="button" class="secondary small-button" data-reset="{{ f.name }}">Reset to default</button>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endfor %}
+  <p class="row"><button type="submit">Save settings</button>
+    <span class="small muted">"Reset to default" fills in the default; Save writes it.</span></p>
+</form>
+<script type="application/json" id="setting-defaults">{{ defaults|tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const defaults = JSON.parse(document.getElementById("setting-defaults").textContent);
+  const form = document.getElementById("settings-form");
+  form.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-reset]");
+    if (!btn) return;
+    const name = btn.dataset.reset, d = defaults[name];
+    const inputs = [...form.querySelectorAll("input")].filter(i => i.name === name);
+    inputs.forEach((input, i) => {
+      if (input.type === "checkbox") input.checked = Array.isArray(d) ? d.includes(input.value) : !!d;
+      else input.value = Array.isArray(d) ? (d[i] ?? "") : (d ?? "");
+    });
+    if (inputs[0]) inputs[0].focus();
+  });
+})();
+</script>
+{% endblock %}

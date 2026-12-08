@@ -18,6 +18,7 @@ from typing import Callable, Iterable, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from arbiter.cleanup import clean_debug
 from arbiter.browser.pacing import PageCapReached, Pacer
 from arbiter.config import DATA_DIR, Settings
 from arbiter.db.models import Observation, Option, Run, utcnow
@@ -380,6 +381,10 @@ def run_price_check(
     debug = DebugSaver(data_dir / "debug" / str(run.id), save_all=save_html)
     log.event("run_started", run_id=run.id, trigger=trigger, items=sorted({o.product_id for o in options}),
               options={s: len(by_store[s]) for s in stores}, stores=list(stores))
+    cleaned = clean_debug(data_dir)  # debug files are kept 14 days
+    if cleaned.removed or cleaned.failed:
+        log.event("debug_cleaned", removed=[f.name for f in cleaned.removed], freed_bytes=cleaned.freed_bytes,
+                  failed=cleaned.failed)
     deadline = time.monotonic() + RUN_TIMEOUT_SEC
     rng = random.Random()
     results: list[StoreResult] = []

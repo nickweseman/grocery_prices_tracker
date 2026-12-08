@@ -68,3 +68,16 @@ code { font-size: .85rem; }
 h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
 .htmx-indicator { display: none; }
 .htmx-request.htmx-indicator, .htmx-request .htmx-indicator { display: inline; }
+
+/* History sparkline (review) and price chart (item page) */
+svg.spark { display: block; margin-top: .25rem; overflow: visible; }
+svg.spark .spark-line { stroke: #9a9a93; }
+svg.spark .spark-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 1; }
+.chart-box { position: relative; height: 280px; }
+/* Settings page */
+table.settings { table-layout: fixed; }
+table.settings th { background: none; color: var(--text); font-weight: normal; }
+table.settings input[type=text] { max-width: 100%; box-sizing: border-box; }
+table.settings tr.has-error td, table.settings tr.has-error th { background: var(--bad-bg); }
+.nowrap { white-space: nowrap; }
+.small-button { font-size: .78rem; padding: .15rem .5rem; margin-left: .4rem; }

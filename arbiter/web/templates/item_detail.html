@@ -119,8 +119,18 @@
 </table>
 {% endif %}
 
+<h2>Price history</h2>
+{% if chart.runs %}
+<p class="small muted">Effective price per {{ u }} after cashback for the preferred size at each store, one point per run.
+  A gap means the store had no price in that run. Other sizes are listed under All observations.</p>
+<div class="panel"><div class="chart-box"><canvas id="price-chart" role="img"
+  aria-label="Price per {{ u }} at Amazon and Walmart over time; the same prices are listed under All observations"></canvas></div></div>
+<script type="application/json" id="price-chart-data">{{ chart|tojson }}</script>
+{% else %}
+<p class="muted">No prices yet: the chart appears after the item's first run.</p>
+{% endif %}
+
 <h2>All observations</h2>
-<p class="small muted">The price-history chart arrives with the History phase (Phase 6).</p>
 {% if observations %}
 <table>
   <thead><tr><th class="num">Run</th><th>When</th><th>Listing</th><th>Available</th><th class="num">Price</th><th class="num">S&amp;S</th>
@@ -144,5 +154,68 @@
 </table>
 {% else %}
   <p class="muted">No observations yet.</p>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if chart.runs %}
+<script src="/static/chart.umd.min.js"></script>
+<script>
+(function () {
+  const data = JSON.parse(document.getElementById("price-chart-data").textContent);
+  const unit = {{ UNIT_LABEL[item.size_unit]|tojson }};
+  const runs = new Map(data.runs.map(r => [r.x, r]));
+  const xs = data.runs.map(r => r.x);
+  const spanDays = xs.length ? (xs[xs.length - 1] - xs[0]) / 864e5 : 0;
+  // Keep the first and last points off the chart's edges.
+  const pad = Math.max((xs[xs.length - 1] - xs[0]) * 0.02, 36e5);
+  const day = {month: "short", day: "numeric"};
+  const dayTime = {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"};
+  const fmt = (ms, opts) => new Date(ms).toLocaleString(undefined, opts);
+  const cents = v => v.toFixed(2) + "¢";
+  // Categorical slots 1 and 2 of the dataviz reference palette (validated as a pair).
+  const series = [
+    {label: "Amazon", data: data.amazon, color: "#257de0"},
+    {label: "Walmart", data: data.walmart, color: "#f47230"},
+  ];
+  Chart.defaults.font.family = '"Segoe UI", system-ui, sans-serif';
+  Chart.defaults.color = "#6b6b66";
+  new Chart(document.getElementById("price-chart"), {
+    type: "line",
+    data: {datasets: series.map(s => ({
+      label: s.label, data: s.data, borderColor: s.color, backgroundColor: s.color,
+      borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: "#fff", pointBorderWidth: 1.5,
+      spanGaps: false, tension: 0,
+    }))},
+    options: {
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: {mode: "nearest", axis: "x", intersect: false},
+      scales: {
+        x: {type: "linear", grid: {display: false}, border: {color: "#e2e2dc"},
+            min: xs[0] - pad, max: xs[xs.length - 1] + pad,
+            ticks: {maxTicksLimit: 8, callback: v => fmt(v, spanDays < 3 ? dayTime : day)}},
+        y: {grace: "10%", grid: {color: "#efefea"}, border: {display: false},
+            title: {display: true, text: "¢ per " + unit},
+            ticks: {callback: v => cents(v)}},
+      },
+      plugins: {
+        legend: {position: "top", align: "start", labels: {usePointStyle: true, pointStyle: "circle", boxWidth: 8, boxHeight: 8}},
+        tooltip: {
+          backgroundColor: "#1d1d1b", padding: 8, usePointStyle: true, boxWidth: 8, boxHeight: 8,
+          callbacks: {
+            title: items => {
+              const r = runs.get(items[0].parsed.x);
+              return fmt(items[0].parsed.x, dayTime) + (r ? " · run " + r.run : "");
+            },
+            label: it => it.dataset.label + ": " + cents(it.parsed.y) + "/" + unit +
+              (runs.get(it.parsed.x)?.winner === it.dataset.label.toLowerCase() ? " (winner)" : ""),
+          },
+        },
+      },
+    },
+  });
+})();
+</script>
 {% endif %}
 {% endblock %}

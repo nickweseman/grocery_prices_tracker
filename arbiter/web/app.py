@@ -22,10 +22,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from arbiter import carts as cartstep
 from arbiter.attach import ATTACHED, FAILED, IGNORED, export_events, is_waiting
 from arbiter import items as catalog
-from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
+from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, Settings, load_settings
 from arbiter.db import make_engine, upgrade
 from arbiter.db.models import Evaluation, IgnoredWarning, Observation, Option, Product, Run
-from arbiter.evaluate import thresholds
+from arbiter import settings_file as sf
+from arbiter.evaluate import evaluate_runs, thresholds
 from arbiter.fetchitem import FetchResult
 from arbiter.filler import apply_choices, plan_filler, subtotals
 from arbiter.review import (
@@ -36,6 +37,7 @@ from arbiter.savings import run_savings, run_totals, savings_history
 from arbiter.stores.base import ParseError
 from arbiter.stores.walmart_file import parse_walmart_list_file
 from arbiter.exports import ExportWatcher, export_folder
+from arbiter.web.charts import history_series, item_chart_data, sparkline_svg
 from arbiter.web.jobs import Launcher
 
 HERE = Path(__file__).resolve().parent
@@ -148,7 +150,12 @@ def create_app(
         if run is not None and r is None:
             raise HTTPException(404, f"No run {run}")
         rv = build_review(s, r, settings, sel) if r is not None else None
-        return page(request, "review.html", review=rv, settings=settings,
+        sparks = {}
+        if rv is not None:
+            series = history_series(s, [row.item.id for row in rv.rows if row.winner], r)
+            sparks = {row.item.id: sparkline_svg(series.get(row.item.id, []), UNIT_LABEL[row.item.size_unit])
+                      for row in rv.rows if row.winner}
+        return page(request, "review.html", review=rv, settings=settings, sparks=sparks,
                     saved_to_date=savings_history(s, settings).total,
                     wait=walmart_wait(s, r, settings) if r is not None else None)
 
@@ -417,6 +424,44 @@ def create_app(
     def savings_page(request: Request, s: Session = Depends(db)):
         return page(request, "savings.html", history=savings_history(s, load_settings(config_path)))
 
+    # ---- Settings -----------------------------------------------------------------
+
+    def settings_page_ctx(values, errors, **extra) -> dict:
+        return dict(fields=sf.fields(), sections=sf.sections(), values=values, defaults=sf.defaults(), errors=errors,
+                    titles=sf.SECTION_TITLES, preselect_choices=sf.PRESELECT_CHOICES, show=sf.show, **extra)
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request, saved: int | None = None, reeval: int = 0,
+                      reevaluated: str = "", busy: int = 0):
+        try:
+            values, errors = sf.form_values(load_settings(config_path)), {}
+        except ValidationError as e:  # config.yaml was edited by hand into something invalid
+            values, errors = sf.defaults(), sf.validation_errors(e)
+            errors["settings"] = "config.yaml does not validate; the form shows the defaults. " + "; ".join(
+                f"{k}: {v}" for k, v in errors.items())
+        return page(request, "settings.html", **settings_page_ctx(
+            values, errors, saved=saved, reeval=reeval, reevaluated=reevaluated, busy=busy))
+
+    @app.post("/settings", response_class=HTMLResponse)
+    async def settings_save(request: Request):
+        raw, shown = sf.parse_form(await request.form())
+        try:
+            new = Settings.model_validate(raw)
+        except ValidationError as e:
+            return page(request, "settings.html", status_code=400,
+                        **settings_page_ctx(shown, sf.validation_errors(e), saved=None, reeval=0,
+                                            reevaluated="", busy=0))
+        changed = sf.write_settings(config_path, new)
+        reeval = int(any(f.affects_evaluations for f in changed))
+        return RedirectResponse(f"/settings?saved={len(changed)}&reeval={reeval}", status_code=303)
+
+    @app.post("/settings/reevaluate")
+    def settings_reevaluate(s: Session = Depends(db)):
+        if current_run(s) is not None:
+            return RedirectResponse("/settings?reeval=1&busy=1", status_code=303)
+        done = evaluate_runs(s, load_settings(config_path), only_missing=False)
+        return RedirectResponse(f"/settings?reevaluated={len(done)}", status_code=303)
+
     # ---- Items ----------------------------------------------------------------------
 
     @app.get("/items", response_class=HTMLResponse)
@@ -536,6 +581,7 @@ def create_app(
         ).all()
         settings = load_settings(config_path)
         return page(request, "item_detail.html", item=item, observations=observations, latest=latest,
+                    chart=item_chart_data(s, item),
                     urls={o.id: product_url(sel, o) for o in item.options}, warnings_of=warnings_of,
                     ignored=ignored, settings=settings, thresholds=thresholds(item, settings),
                     option_errors=[e for e in option_errors.split("\n") if e][:5])

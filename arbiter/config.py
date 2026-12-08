@@ -114,7 +114,7 @@ class Schedule(_Section):
 
 
 class Web(_Section):
-    host: str = "127.0.0.1"
+    host: Literal["127.0.0.1", "localhost"] = "127.0.0.1"  # the app answers on this computer only
     port: int = Field(8765, ge=1, le=65535)
 
 

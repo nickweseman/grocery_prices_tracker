@@ -122,14 +122,23 @@ def suggestions(product: Product, winner: Option | None, winner_unit: Decimal | 
     return out[0], out[1]
 
 
-def past_points(session: Session, product_id: int, store: str, before: datetime) -> list[PricePoint]:
-    """This item's preferred effective unit price at one store in every earlier run where it was available."""
-    col = Evaluation.amazon_effective_unit if store == "amazon" else Evaluation.walmart_effective_unit
+def winner_unit_of(ev: Evaluation) -> Decimal | None:
+    """The run's preferred winner's effective unit price (the item's history point for that run)."""
+    if ev.winner == "amazon":
+        return ev.amazon_effective_unit
+    if ev.winner == "walmart":
+        return ev.walmart_effective_unit
+    return None
+
+
+def past_points(session: Session, product_id: int, before: datetime) -> list[PricePoint]:
+    """This item's history before `before`: each earlier run's preferred winner's effective unit
+    price, whichever store won that run (one point per run with a winner)."""
     rows = session.execute(
-        select(Run.started_at, col).join(Run, Run.id == Evaluation.run_id)
-        .where(Evaluation.product_id == product_id, Run.started_at < before, col.is_not(None))
+        select(Run.started_at, Evaluation).join(Run, Run.id == Evaluation.run_id)
+        .where(Evaluation.product_id == product_id, Run.started_at < before, Evaluation.winner.is_not(None))
     ).all()
-    return [PricePoint(at, unit) for at, unit in rows]
+    return [PricePoint(at, u) for at, ev in rows if (u := winner_unit_of(ev)) is not None]
 
 
 def evaluate_run(session: Session, run_id: int, settings: Settings) -> list[Evaluation]:
@@ -165,7 +174,7 @@ def evaluate_run(session: Session, run_id: int, settings: Settings) -> list[Eval
                 row.suggest_larger_option_id, row.suggest_larger_pct = larger[0].id, larger[1]
             if smaller:
                 row.suggest_smaller_option_id, row.suggest_smaller_pct = smaller[0].id, smaller[1]
-            h = historical_tier(r.winner_unit, past_points(session, product_id, r.winner, run.started_at),
+            h = historical_tier(r.winner_unit, past_points(session, product_id, run.started_at),
                                 run.started_at, settings.history)
             row.hist_tier, row.hist_percentile, row.hist_n = h.tier, h.percentile, h.n
         session.add(row)

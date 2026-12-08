@@ -534,6 +534,26 @@ def evaluate(
     typer.echo(f"Evaluated run(s): {', '.join(map(str, done))}" if done else "Nothing to evaluate.")
 
 
+@app.command("clean-debug")
+def clean_debug_cmd(
+    days: int = typer.Option(14, "--days", min=1, help="Keep debug folders newer than this many days"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only list what would be deleted"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Delete data/debug/<run-id>/ folders older than 14 days (also done at the start of each run)."""
+    from arbiter.cleanup import clean_debug
+
+    res = clean_debug(data_dir, days=days, dry_run=dry_run)
+    verb = "Would delete" if dry_run else "Deleted"
+    if res.removed:
+        typer.echo(f"{verb} {len(res.removed)} debug folder(s) (runs {', '.join(f.name for f in res.removed)}), "
+                   f"{res.freed_bytes / 1e6:.1f} MB")
+    else:
+        typer.echo(f"No debug folders older than {days} days.")
+    for m in res.failed:
+        typer.secho(f"  Could not delete {m}", fg=typer.colors.YELLOW)
+
+
 @app.command()
 def carts(
     run_id: int = typer.Option(..., "--run", help="The run whose saved plan to add"),

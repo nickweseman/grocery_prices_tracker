@@ -97,6 +97,28 @@ def test_history_uses_earlier_runs_of_winning_store(session, item):
     assert evaluate_runs(session, settings, only_missing=False) == [1, 2, 3, 4]
 
 
+def test_history_series_is_each_runs_winner_at_either_store(session, item):
+    """One point per run: that run's winning price, whichever store won it."""
+    settings = Settings(history=History(min_obs=4))
+    # Amazon eff = p * 0.95 * 100/128; Walmart eff = p * 0.97375 * 100/128
+    runs = [("4.00", "4.50"),   # Amazon wins: 2.9688
+            (None, "3.90"),     # Amazon not read, Walmart wins: 2.9671
+            ("5.00", "4.00"),   # Walmart wins: 3.0430
+            (None, None)]       # neither read: no point
+    for day, (a, w) in enumerate(runs):
+        run = make_run(session, day=day)
+        if a:
+            obs(session, run, item, "amazon", a)
+        if w:
+            obs(session, run, item, "walmart", w)
+    today = make_run(session, day=4)
+    obs(session, today, item, "amazon", "4.00")  # 2.9688 (Walmart not read)
+    evaluate_runs(session, settings)
+    ev = session.get(Evaluation, (today.id, item.id))
+    # Past: 2.9688 (equal), 2.9671 (below), 3.0430 (above) -> (1 + 1/2) / 3 = 0.5
+    assert ev.hist_n == 4 and ev.hist_percentile == D("0.5") and ev.hist_tier == "typical"
+
+
 def test_failed_and_running_runs_are_not_evaluated(session, item, settings):
     obs(session, make_run(session, status="failed"), item, "amazon", "4.00")
     obs(session, make_run(session, day=1, status="running"), item, "amazon", "4.00")

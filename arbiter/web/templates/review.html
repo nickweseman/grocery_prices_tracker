@@ -146,6 +146,7 @@
       <td>
         <span class="badge b-{{ r.hist_tier }}">{{ r.hist_label(settings.history.min_obs) }}</span>
         {% if r.all_time_low %}<span class="badge b-low">All-time low</span>{% endif %}
+        {% if sparks[r.item.id] %}<div>{{ sparks[r.item.id] }}</div>{% endif %}
       </td>
       <td><input class="qty" type="number" min="1" max="99" name="qty-{{ r.item.id }}" value="{{ r.qty }}" aria-label="Quantity of {{ r.item.name }}">
         {% if r.added_qty %}<div class="small muted" title="Already put in the cart by the app for this run">{{ r.added_qty }} in cart</div>{% endif %}</td>

@@ -1,8 +1,9 @@
 """Historical tier: how today's effective unit price compares with this item's own past.
 
-Interpretation of the spec (flagged for review):
-- The series is the winning store's past effective unit prices, one point per run,
-  within the last `window_days`. Today's point is not part of the comparison set.
+Reading of the spec (approved 2026-12-08):
+- The series is each run's preferred winner's effective unit price, whichever store won
+  that run (one point per run with a winner), within the last `window_days`.
+  Today's point is not part of the comparison set.
 - n counts today's point plus the past points in the window; the tier is hidden
   ("Building history, n/min_obs") until n >= min_obs.
 - Percentile = (past points above today + half of past points equal to today) / past points
