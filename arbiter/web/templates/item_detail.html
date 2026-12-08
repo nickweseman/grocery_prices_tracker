@@ -40,6 +40,21 @@
   </div>
 </div>
 
+{% if ignored %}
+<h2>Ignored notes</h2>
+<table>
+  <thead><tr><th>Store</th><th>Note</th><th>Ignored</th><th></th></tr></thead>
+  <tbody>{% for n in ignored %}
+    <tr>
+      <td>{{ n.store|title }}</td><td>{{ n.message }}</td><td class="small">{{ n.created_at|when }}</td>
+      <td><form method="post" action="/items/{{ item.id }}/unignore">
+        <input type="hidden" name="store" value="{{ n.store }}"><input type="hidden" name="message" value="{{ n.message }}">
+        <button type="submit" class="secondary">Show again</button></form></td>
+    </tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+
 <h2>All observations</h2>
 <p class="small muted">The price-history chart arrives with the History phase (Phase 6).</p>
 {% if observations %}

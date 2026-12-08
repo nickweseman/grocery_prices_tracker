@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from arbiter.db.models import CartPlan, Evaluation, Item, Observation
+from arbiter.db.models import CartPlan, Evaluation, IgnoredWarning, Item, Observation
 from arbiter.pricing.units import BASE_UNITS
 
 CSV_COLUMNS = [
@@ -182,7 +182,7 @@ def set_active(s: Session, item_id: int, active: bool) -> Item:
 def delete_item(s: Session, item_id: int) -> None:
     """Delete an item and all of its history (observations, evaluations, cart plans)."""
     get_item(s, item_id)
-    for model in (Observation, Evaluation, CartPlan):
+    for model in (Observation, Evaluation, CartPlan, IgnoredWarning):
         s.execute(delete(model).where(model.item_id == item_id))
     s.execute(delete(Item).where(Item.id == item_id))
     s.commit()

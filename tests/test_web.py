@@ -245,3 +245,40 @@ def test_upload_walmart_list_errors(client, launcher):
     assert r.status_code == 400 and launcher.runs == []
     r = client.post("/runs/upload-walmart", data={"store": "walmart"}, files={"file": ("x.tsv", good, "text/plain")})
     assert r.status_code == 200 and "browser is not opened" in r.text and launcher.runs == ["walmart"]
+
+
+def test_ignore_needs_attention_notes(client, s, settings):
+    import json as _json
+    item = milk(s)
+    run = make_run(s)
+    obs(s, run, item, "amazon", "4.00", raw_size_text="Bite",
+        parse_warnings=_json.dumps(["size not understood: 'Bite'", "page unit oz differs from catalog unit fl_oz"]))
+    obs(s, run, item, "walmart", None, available=False, parse_warnings=_json.dumps(["out of stock on the Walmart list"]))
+    evaluate_runs(s, settings)
+    r = client.get("/")
+    assert "size not understood: &#39;Bite&#39;" in r.text and "page unit oz differs" in r.text
+    assert "out of stock on the Walmart list" not in r.text  # unavailable, not a problem
+
+    note = _json.dumps([item.id, "amazon", "size not understood: 'Bite'"])
+    r = client.post("/attention/ignore", data={"note": [note], "back": f"/?run={run.id}"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/?run={run.id}"
+    client.post("/attention/ignore", data={"note": [note]})  # ignoring twice is harmless
+    r = client.get("/")
+    assert "Bite&#39;</td>" not in r.text and "page unit oz differs" in r.text and "1 ignored note hidden" in r.text
+
+    r = client.get(f"/items/{item.id}")
+    assert "Ignored notes" in r.text and "Show again" in r.text
+    client.post(f"/items/{item.id}/unignore", data={"store": "amazon", "message": "size not understood: 'Bite'"})
+    assert "Ignored notes" not in client.get(f"/items/{item.id}").text
+    assert "size not understood: &#39;Bite&#39;" in client.get("/").text
+
+
+def test_ignore_rejects_bad_input(client, s):
+    import json as _json
+    milk(s)
+    assert client.post("/attention/ignore", data={"note": ["nope"]}).status_code == 400
+    assert client.post("/attention/ignore", data={"note": [_json.dumps([1, "target", "x"])]}).status_code == 400
+    assert client.post("/attention/ignore", data={"note": [_json.dumps([99, "amazon", "x"])]}).status_code == 404
+    r = client.post("/attention/ignore", data={"note": [_json.dumps([1, "amazon", "x"])], "back": "//evil.example"},
+                    follow_redirects=False)
+    assert r.headers["location"] == "/"

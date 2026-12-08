@@ -1,6 +1,7 @@
 """The local web app: Review, Items, Item detail and Runs pages (FastAPI + Jinja2 + HTMX)."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -13,17 +14,17 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from arbiter import items as catalog
 from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, load_settings
 from arbiter.db import make_engine, upgrade
-from arbiter.db.models import Evaluation, Item, Observation, Run
+from arbiter.db.models import Evaluation, IgnoredWarning, Item, Observation, Run
 from arbiter.fetchitem import FetchResult
 from arbiter.review import (
-    CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, latest_run, local,
+    CROSS_LABEL, HIST_LABEL, UNIT_LABEL, build_review, current_run, fmt_duration, ignored_keys, latest_run, local,
     product_urls, read_log, run_progress, warnings_of,
 )
 from arbiter.savings import run_savings, run_totals, savings_history
@@ -132,6 +133,25 @@ def create_app(
         rv = build_review(s, r, settings, sel) if r is not None else None
         return page(request, "review.html", review=rv, settings=settings,
                     saved_to_date=savings_history(s, settings).total)
+
+    @app.post("/attention/ignore")
+    def attention_ignore(note: list[str] = Form([]), back: str = Form("/"), s: Session = Depends(db)):
+        """Ignore the ticked Needs attention notes: each is [item_id, store, message] as JSON."""
+        known = ignored_keys(s)
+        for raw in note:
+            try:
+                item_id, store, message = json.loads(raw)
+                item_id = int(item_id)
+            except (ValueError, TypeError):
+                raise HTTPException(400, "bad note")
+            if store not in ("amazon", "walmart") or not isinstance(message, str) or not 0 < len(message) <= 2000:
+                raise HTTPException(400, "bad note")
+            get_item_or_404(s, item_id)
+            if (item_id, store, message) not in known:
+                s.add(IgnoredWarning(item_id=item_id, store=store, message=message))
+                known.add((item_id, store, message))
+        s.commit()
+        return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/", status_code=303)
 
     @app.get("/runs/current", response_class=HTMLResponse)
     def runs_current(request: Request, shown: int | None = None, s: Session = Depends(db)):
@@ -326,9 +346,20 @@ def create_app(
             .where(Evaluation.item_id == item_id).order_by(Run.started_at.desc()).limit(1)
         ).first()
         a_url, w_url = product_urls(sel, item)
+        ignored = s.scalars(select(IgnoredWarning).where(IgnoredWarning.item_id == item_id)
+                            .order_by(IgnoredWarning.created_at)).all()
         return page(request, "item_detail.html", item=item, observations=observations, latest=latest,
-                    amazon_url=a_url, walmart_url=w_url, warnings_of=warnings_of,
+                    amazon_url=a_url, walmart_url=w_url, warnings_of=warnings_of, ignored=ignored,
                     settings=load_settings(config_path))
+
+    @app.post("/items/{item_id}/unignore")
+    def item_unignore(item_id: int, store: str = Form(...), message: str = Form(...), s: Session = Depends(db)):
+        """Show an ignored note again."""
+        get_item_or_404(s, item_id)
+        s.execute(delete(IgnoredWarning).where(IgnoredWarning.item_id == item_id, IgnoredWarning.store == store,
+                                               IgnoredWarning.message == message))
+        s.commit()
+        return RedirectResponse(f"/items/{item_id}", status_code=303)
 
     @app.get("/items/{item_id}/edit", response_class=HTMLResponse)
     def item_edit(request: Request, item_id: int, s: Session = Depends(db)):

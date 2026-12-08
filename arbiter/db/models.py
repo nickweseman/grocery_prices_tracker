@@ -1,4 +1,4 @@
-"""SQLAlchemy models for the five tables in the spec."""
+"""SQLAlchemy models for the tables in the spec."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -107,3 +107,17 @@ class CartPlan(Base):
     added_ok: Mapped[bool | None] = mapped_column(Boolean)
     added_at: Mapped[datetime | None] = mapped_column(DateTime)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class IgnoredWarning(Base):
+    """A "Needs attention" note the user chose to ignore: never shown again for that item and store.
+
+    Matched on the exact message text, so a different problem (a new page size, another
+    price jump) still shows."""
+
+    __tablename__ = "ignored_warnings"
+
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    store: Mapped[str] = mapped_column(String, primary_key=True)
+    message: Mapped[str] = mapped_column(Text, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

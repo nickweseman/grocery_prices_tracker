@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arbiter.config import Settings
-from arbiter.db.models import Evaluation, Item, Observation, Run
+from arbiter.db.models import Evaluation, IgnoredWarning, Item, Observation, Run
 from arbiter.evaluate import FINISHED, amazon_cart_offer, amazon_offer, walmart_offer
 from arbiter.pricing.history import is_all_time_low
 from arbiter.pricing.net import amazon_net, walmart_net
@@ -20,7 +20,7 @@ UNIT_LABEL = {"oz": "oz", "fl_oz": "fl oz", "count": "ct"}
 CROSS_LABEL = {"strong_buy": "Strong Buy", "buy": "Buy", "neutral": "Neutral"}
 HIST_LABEL = {"great": "Great price", "typical": "Typical", "high": "High price"}
 STORE_LEVEL = ("blocked", "signed out", "skipped")  # shown once in the header, not per item
-NOT_ATTENTION = (*STORE_LEVEL, "Walmart status")  # out-of-stock is "not available", not a problem
+NOT_ATTENTION = (*STORE_LEVEL, "Walmart status", "out of stock on the Walmart list")  # out of stock is "not available", not a problem
 
 
 def local(dt: datetime | None) -> datetime | None:
@@ -105,6 +105,7 @@ class Review:
     sns_picks: list[Row]
     unavailable: list[Row]
     attention: list[Attention]
+    ignored: int = 0  # notes hidden because the user ignored them
 
 
 def latest_run(session: Session) -> Run | None:
@@ -200,6 +201,8 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
 
     rows: list[Row] = []
     attention: list[Attention] = []
+    ignored = ignored_keys(session)
+    hidden = 0
     blocked: set[str] = set()
     signed_out: set[str] = set()
     for item_id in sorted(set(evals) | set(obs)):
@@ -227,16 +230,23 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
             elif cell.status == "signed out":
                 signed_out.add(store)
             for msg in warnings_of(o):
-                if not msg.startswith(NOT_ATTENTION):
+                if msg.startswith(NOT_ATTENTION):
+                    continue
+                if (item_id, store, msg) in ignored:
+                    hidden += 1
+                else:
                     attention.append(Attention(item, store, msg))
             prev = _previous_obs(session, run, item_id, store) if cell.available else None
             if prev is not None:
                 prev_net = (amazon_net(amazon_offer(prev)) if store == "amazon" else walmart_net(walmart_offer(prev)))
                 jump = price_jump(prev_net.amount if prev_net else None, cell.net, settings.sanity.max_price_jump)
                 if jump is not None:
-                    attention.append(Attention(item, store, (
-                        f"price changed {jump * 100:+.0f}% since the last run "
-                        f"(${prev_net.amount:.2f} to ${cell.net:.2f}): check it is the right listing")))
+                    msg = (f"price changed {jump * 100:+.0f}% since the last run "
+                           f"(${prev_net.amount:.2f} to ${cell.net:.2f}): check it is the right listing")
+                    if (item_id, store, msg) in ignored:
+                        hidden += 1
+                    else:
+                        attention.append(Attention(item, store, msg))
 
     rows.sort(key=lambda r: r.sort_key)
     return Review(
@@ -250,7 +260,15 @@ def build_review(session: Session, run: Run, settings: Settings, selectors: dict
         sns_picks=[r for r in rows if r.sns],
         unavailable=[r for r in rows if r.winner is None],
         attention=attention,
+        ignored=hidden,
     )
+
+
+def ignored_keys(session: Session, item_id: int | None = None) -> set[tuple[int, str, str]]:
+    q = select(IgnoredWarning.item_id, IgnoredWarning.store, IgnoredWarning.message)
+    if item_id is not None:
+        q = q.where(IgnoredWarning.item_id == item_id)
+    return {tuple(r) for r in session.execute(q)}
 
 
 # ---- live progress ----------------------------------------------------------------

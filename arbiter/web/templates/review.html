@@ -173,13 +173,23 @@
 
 <h2>Needs attention</h2>
 {% if rv.attention %}
-  <table>
-    <thead><tr><th>Item</th><th>Store</th><th>Problem</th></tr></thead>
-    <tbody>{% for a in rv.attention %}
-      <tr><td><a href="/items/{{ a.item.id }}">{{ a.item.name }}</a></td><td>{{ a.store|title }}</td><td>{{ a.message }}</td></tr>
-    {% endfor %}</tbody>
-  </table>
+  {# Ticked notes are ignored for good (matched on item, store and exact text); undo on the item's page. #}
+  <form method="post" action="/attention/ignore">
+    <input type="hidden" name="back" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+    <table>
+      <thead><tr><th>Ignore</th><th>Item</th><th>Store</th><th>Problem</th></tr></thead>
+      <tbody>{% for a in rv.attention %}
+        <tr>
+          <td><input type="checkbox" name="note" value='{{ [a.item.id, a.store, a.message]|tojson }}' aria-label="Ignore this note"></td>
+          <td><a href="/items/{{ a.item.id }}">{{ a.item.name }}</a></td><td>{{ a.store|title }}</td><td>{{ a.message }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+    <p class="row"><button type="submit" class="secondary">Ignore checked</button>
+      <span class="muted small">Ignored notes never show again for that item. Fix the item instead if the note is right.</span></p>
+  </form>
 {% else %}<p class="muted small">Nothing to check.</p>{% endif %}
+{% if rv.ignored %}<p class="muted small">{{ rv.ignored }} ignored note{{ 's' if rv.ignored != 1 }} hidden. Each item's page lists its ignored notes.</p>{% endif %}
 
 {% endif %}
 {% endblock %}

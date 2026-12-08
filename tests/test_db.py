@@ -16,6 +16,7 @@ SPEC_COLUMNS = {
     "evaluations": {"run_id", "item_id", "amazon_effective_unit", "walmart_effective_unit", "winner",
                     "winner_channel", "edge_pct", "cross_tier", "hist_percentile", "hist_tier", "hist_n"},
     "cart_plans": {"run_id", "item_id", "store", "qty", "source", "added_ok", "added_at", "error"},
+    "ignored_warnings": {"item_id", "store", "message", "created_at"},
 }
 
 
@@ -73,7 +74,11 @@ def test_delete_item_removes_history(session):
     session.add(Observation(run_id=run.id, item_id=it.id, store="amazon", available=False))
     session.add(Evaluation(run_id=run.id, item_id=it.id))
     session.commit()
+    from arbiter.db import IgnoredWarning
+    session.add(IgnoredWarning(item_id=it.id, store="amazon", message="size not understood: 'Bite'"))
+    session.commit()
     delete_item(session, it.id)
+    assert session.scalars(select(IgnoredWarning)).all() == []
     assert session.scalars(select(Observation)).all() == []
     assert session.scalars(select(Evaluation)).all() == []
     assert session.get(Item, it.id) is None
