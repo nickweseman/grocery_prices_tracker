@@ -129,6 +129,7 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 **Browser setup**
 
 - Playwright `launch_persistent_context` with `channel="msedge"` and `user_data_dir=data/browser-profile`, a profile used only by this app.
+- Edge's disk cache goes to `%LOCALAPPDATA%\arbiter\browser-cache` (`--disk-cache-dir`, on both the automated runs and `arbiter login`), outside OneDrive, so cache churn does not set off OneDrive's "Delete these items?" prompt (added 2026-12-09 at the user's request).
 - Headed by default; `--headless` flag exists but is off. Normal window size (e.g. 1400×900), real locale `en-US`, timezone `America/Chicago`.
 - No stealth plugins, spoofed user agents or fingerprint tricks: the profile is a genuine, long-lived, signed-in browser, which is the main defense.
 - A `login` command opens the profile in an ordinary Edge window (started directly, not under Playwright automation) and waits until the user closes it. The user signs in to both sites, sets the delivery address, and clears any bot check by hand there. Sessions are expected to last weeks.

@@ -40,4 +40,4 @@ The spec is SPEC.md; build one phase at a time. Phase 6 is built and waiting for
 - Manual one-store re-runs are their own run, so their review shows the other store as "not checked" (the export pickup covers the daily case).
 - Measure Amazon's block rate from the daily runs (the scheduled run no longer opens Walmart).
 - Not verified on live pages: Walmart Cash; clipping an Amazon coupon (the user now clips by hand from the cart results page).
-- Browser profile lives under OneDrive; the user chose not to move it for now.
+- Browser profile lives under OneDrive; the user chose not to move it for now. Since 2026-12-09 Edge's disk cache (Cache, Code Cache) goes to `%LOCALAPPDATA%\arbiter\browser-cache` (`profile.cache_args`), because cache churn set off OneDrive's "Delete these items?" prompt; the old cache folders were deleted from the profile. Small GPU/shader caches stay in the profile. Capping the cache size (`--disk-cache-size`) was offered, not done.

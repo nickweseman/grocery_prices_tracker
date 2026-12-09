@@ -1,7 +1,9 @@
 """The dedicated, signed-in browser profile (Playwright persistent context)."""
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -18,6 +20,22 @@ TIMEZONE = "America/Chicago"
 def profile_path(cfg: Browser) -> Path:
     p = Path(cfg.profile_dir)
     return p if p.is_absolute() else PROJECT_ROOT / p
+
+
+def cache_path() -> Path:
+    """Edge's disk cache, kept outside the project (and so outside OneDrive).
+
+    Edge adds and evicts thousands of cache files per run; inside OneDrive that sets
+    off its "Delete these items?" prompt. Sign-ins and cookies stay in the profile.
+    """
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return Path(base) / "arbiter" / "browser-cache"
+
+
+def cache_args() -> list[str]:
+    path = cache_path()
+    path.mkdir(parents=True, exist_ok=True)
+    return [f"--disk-cache-dir={path}"]
 
 
 @contextmanager
@@ -37,6 +55,7 @@ def open_profile(cfg: Browser, headless: bool | None = None) -> Iterator[Browser
             viewport=VIEWPORT,
             locale=LOCALE,
             timezone_id=TIMEZONE,
+            args=cache_args(),
             chromium_sandbox=True,  # keep the browser's normal sandbox on (no --no-sandbox)
         )
         try:
@@ -77,5 +96,5 @@ def login(cfg: Browser, urls: list[str]) -> None:
     path = profile_path(cfg)
     path.mkdir(parents=True, exist_ok=True)
     exe = browser_exe(cfg.channel)
-    proc = subprocess.Popen([str(exe), f"--user-data-dir={path}", "--new-window", *urls])
+    proc = subprocess.Popen([str(exe), f"--user-data-dir={path}", *cache_args(), "--new-window", *urls])
     proc.wait()
