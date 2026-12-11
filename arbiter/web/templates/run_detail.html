@@ -11,7 +11,7 @@
   <dl class="kv">
     <dt>Started</dt><dd>{{ run.started_at|when }}</dd>
     <dt>Finished</dt><dd>{{ run.finished_at|when }}</dd>
-    <dt>Duration</dt><dd>{{ duration }}</dd>
+    <dt>Duration</dt><dd>{{ duration }}{% if retry_wait %} <span class="muted small">(includes a {{ retry_wait }}-minute wait before the Amazon retry)</span>{% endif %}</dd>
     <dt>Trigger</dt><dd>{{ 'scheduled' if run.trigger == 'schedule' else 'manual' }}</dd>
     <dt>Status</dt><dd>{{ run.status }}</dd>
     {% if run.error_summary %}<dt>Problems</dt><dd><ul style="margin:0;padding-left:1.1rem">{% for m in run.error_summary.split('; ') %}<li>{{ m }}</li>{% endfor %}</ul></dd>{% endif %}

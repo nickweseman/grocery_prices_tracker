@@ -25,6 +25,7 @@ from arbiter.stores.base import ParseError
 from arbiter.stores.walmart_file import FileListAdapter, parse_walmart_list_file
 
 ATTACHED = "walmart_attached"
+COPIED = "walmart_copied"
 IGNORED = "walmart_export_ignored"
 FAILED = "walmart_export_failed"
 
@@ -37,7 +38,7 @@ class AttachError(Exception):
 class AttachResult:
     run_id: int
     filename: str
-    saved: Path
+    saved: Path | None
     walmart: StoreResult
     strong_buys: int = 0
     buys: int = 0
@@ -150,8 +151,94 @@ def attach_walmart(session: Session, settings: Settings, run_id: int, text: str,
         lock.__exit__(None, None, None)
 
 
+def walmart_sources(session: Session, run: Run, days: int = 7) -> list[tuple[Run, int]]:
+    """Other finished runs within `days` of this one that have Walmart prices, with how many: the
+    runs whose Walmart prices can be copied into it. Newest first."""
+    lo, hi = run.started_at - timedelta(days=days), run.started_at + timedelta(days=days)
+    rows = session.execute(
+        select(Run, func.count(Observation.id)).join(Observation, Observation.run_id == Run.id)
+        .where(Observation.store == "walmart", Run.id != run.id, Run.status.in_(FINISHED),
+               Run.started_at >= lo, Run.started_at <= hi)
+        .group_by(Run.id).order_by(Run.started_at.desc(), Run.id.desc())).all()
+    return [(r, n) for r, n in rows]
+
+
+def _check_target(session: Session, run_id: int) -> Run:
+    run = session.get(Run, run_id)
+    if run is None:
+        raise AttachError(f"no run with id {run_id}")
+    session.refresh(run)
+    if run.status not in FINISHED:
+        raise AttachError(f"run {run_id} is {run.status}; Walmart prices can be added once it has finished")
+    read_stores = stores_read(session, run_id)
+    if "walmart" in read_stores:
+        raise AttachError(f"run {run_id} already has Walmart prices")
+    if "amazon" not in read_stores:
+        raise AttachError(f"run {run_id} did not read Amazon")
+    return run
+
+
+def copy_walmart(session: Session, settings: Settings, run_id: int, from_run_id: int,
+                 data_dir: Path) -> AttachResult:
+    """Copy another run's Walmart prices into a run that read Amazon but not Walmart, and
+    re-evaluate it. Nothing is read again. The copies keep the time they were read.
+
+    Raises AttachError (nothing changed) when either run does not fit."""
+    from arbiter.items import tracked_options
+
+    data_dir = Path(data_dir)
+    try:
+        lock = RunLock(data_dir / "attach.lock", what="Walmart export")
+        lock.__enter__()
+    except AlreadyRunning:
+        raise AttachError("Walmart prices are being added right now; try again in a moment")
+    try:
+        run = _check_target(session, run_id)
+        if from_run_id == run_id:
+            raise AttachError("choose a different run to copy Walmart prices from")
+        source = session.get(Run, from_run_id)
+        if source is None:
+            raise AttachError(f"no run with id {from_run_id}")
+        if source.status not in FINISHED:
+            raise AttachError(f"run {from_run_id} is {source.status}")
+        wanted = {o.id for o in tracked_options(session, _run_items(data_dir, run_id), store="walmart")}
+        src = list(session.scalars(select(Observation).where(
+            Observation.run_id == from_run_id, Observation.store == "walmart").order_by(Observation.id)))
+        if not src:
+            raise AttachError(f"run {from_run_id} has no Walmart prices")
+        copied = [o for o in src if o.option_id in wanted]
+        if not copied:
+            raise AttachError(f"run {from_run_id} has no Walmart prices for the items in run {run_id}")
+        cols = [c.key for c in Observation.__table__.columns if c.key not in ("id", "run_id")]
+        for o in copied:
+            session.add(Observation(run_id=run_id, **{c: getattr(o, c) for c in cols}))
+
+        res = StoreResult("walmart", read=sum(o.available for o in copied),
+                          unavailable=sum(not o.available for o in copied))
+        log = RunLog(log_path(data_dir, run_id))
+        log.event(COPIED, from_run=from_run_id, copied=len(copied), skipped=len(src) - len(copied))
+        session.commit()
+        try:
+            evaluate_run(session, run_id, settings)
+            log.event("run_evaluated", run_id=run_id)
+        except Exception as e:  # keep the Walmart prices even if evaluation fails
+            session.rollback()
+            msg = f"evaluation failed: {type(e).__name__}: {e}"[:300]
+            run.error_summary = "; ".join(x for x in (run.error_summary, msg) if x)
+            session.commit()
+            log.event("evaluate_failed", error=msg)
+        tiers = dict(session.execute(
+            select(Evaluation.cross_tier, func.count()).where(Evaluation.run_id == run_id)
+            .group_by(Evaluation.cross_tier)).all())
+        return AttachResult(run_id, f"run {from_run_id}", None, res, tiers.get("strong_buy", 0),
+                            tiers.get("buy", 0))
+    finally:
+        lock.__exit__(None, None, None)
+
+
 def export_events(data_dir: Path, run_id: int) -> list[dict]:
-    """The run log's Walmart export events (attached, ignored, failed), oldest first."""
+    """The run log's Walmart export events (attached, copied, ignored, failed), oldest first."""
     from arbiter.review import read_log
 
-    return [r for r in read_log(log_path(data_dir, run_id)) if r.get("event") in (ATTACHED, IGNORED, FAILED)]
+    return [r for r in read_log(log_path(data_dir, run_id))
+            if r.get("event") in (ATTACHED, COPIED, IGNORED, FAILED)]

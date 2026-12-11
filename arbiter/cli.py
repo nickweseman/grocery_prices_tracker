@@ -511,6 +511,29 @@ def attach_walmart_cmd(
     toast(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
 
 
+@app.command("copy-walmart")
+def copy_walmart_cmd(
+    from_run: int = typer.Option(..., "--from", help="The run whose Walmart prices are copied"),
+    run_id: int = typer.Option(..., "--run", help="The run that read Amazon but has no Walmart prices"),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Copy another run's Walmart prices into a run that read Amazon but not Walmart (nothing is read again)."""
+    from arbiter.attach import AttachError, copy_walmart
+
+    settings = load_settings(config)
+    with open_session(db) as s:
+        try:
+            res = copy_walmart(s, settings, run_id, from_run, data_dir)
+        except AttachError as e:
+            _fail(f"Not copied: {e}")
+        w = res.walmart
+        typer.echo(f"Copied Walmart prices from run {from_run} to run {run_id}: {w.read} available, "
+                   f"{w.unavailable} not available")
+        typer.echo(f"Review ready: {res.strong_buys} Strong Buys, {res.buys} Buys")
+
+
 @app.command()
 def evaluate(
     run_id: Optional[int] = typer.Option(None, "--run", help="One run (default: every finished run not yet evaluated)"),
@@ -675,7 +698,15 @@ def serve(
         _fail(f"web.host must be 127.0.0.1 or localhost, not {settings.web.host!r}")
     port = port or settings.web.port
     from arbiter.exports import export_folder
+    from arbiter.serverctl import PortInUse, take_over_port
 
+    host = "127.0.0.1" if settings.web.host == "localhost" else settings.web.host
+    try:
+        note = take_over_port(host, port)
+    except PortInUse as e:
+        _fail(f"Not started: {e}")
+    if note:
+        typer.echo(note)
     typer.echo(f"Arbiter web app: http://{settings.web.host}:{port}")
     typer.echo(f"Watching {export_folder(settings)} for Walmart-List-*.tsv exports")
     uvicorn.run(create_app(db, config, watch_exports=True), host=settings.web.host, port=port, log_level="warning")

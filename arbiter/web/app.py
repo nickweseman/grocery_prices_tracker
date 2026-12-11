@@ -20,7 +20,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from arbiter import carts as cartstep
-from arbiter.attach import ATTACHED, FAILED, IGNORED, export_events, is_waiting
+from arbiter.attach import (
+    ATTACHED, COPIED, FAILED, IGNORED, AttachError, attach_walmart, copy_walmart, export_events, is_waiting,
+    walmart_sources,
+)
 from arbiter import items as catalog
 from arbiter.config import DATA_DIR, DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, Settings, load_settings
 from arbiter.db import make_engine, upgrade
@@ -170,6 +173,9 @@ def create_app(
                 except (KeyError, ValueError):
                     at = "–"
                 notes.append(("", f"Walmart prices from your export {e.get('file')}, added {at}."))
+            elif e["event"] == COPIED:
+                notes.append(("", f"Walmart prices copied from run {e.get('from_run')} "
+                                  f"({e.get('copied')} listings), not read again."))
             elif e["event"] == IGNORED:
                 notes.append(("warn", f"A later Walmart export ({e.get('file')}) was not used: only the first export "
                                       "for a run is added. “Upload Walmart List and Run” starts a fresh run with it."))
@@ -177,7 +183,10 @@ def create_app(
                 notes.append(("bad", f"The Walmart export {e.get('file')} could not be used: {e.get('error')}"))
         started = local(run.started_at)
         waiting = is_waiting(s, run) and started is not None and started.date() == date.today()
+        missing = is_waiting(s, run)
+        sources = [dict(id=r.id, when=when(r.started_at), n=n) for r, n in walmart_sources(s, run)] if missing else []
         return dict(run_id=run.id, waiting=waiting, notes=notes, watching=watcher is not None,
+                    missing=missing, sources=sources, retry_wait=retry_wait_minutes(run.id),
                     folder=(watcher.folder if watcher and watcher.folder else export_folder(settings)),
                     problem=watcher.problem if watcher else None)
 
@@ -191,6 +200,55 @@ def create_app(
         if not w["waiting"]:
             return HTMLResponse("", headers={"HX-Refresh": "true"})
         return page(request, "_walmart_wait.html", wait=w)
+
+    def retry_wait_minutes(run_id: int) -> int | None:
+        """Minutes the run waited before its blocked-Amazon retry (counted in its duration)."""
+        for e in read_log(data_dir / "logs" / f"run-{run_id}.jsonl"):
+            if e.get("event") == "retry_scheduled":
+                return e.get("minutes")
+        return None
+
+    def _walmart_added(request: Request, status: int, error: str | None = None) -> HTMLResponse:
+        if error is None:
+            return HTMLResponse("", headers={"HX-Refresh": "true"})
+        return page(request, "_upload_result.html", status_code=status, error=error)
+
+    @app.post("/runs/{run_id}/walmart/copy", response_class=HTMLResponse)
+    def runs_walmart_copy(request: Request, run_id: int, from_run: int = Form(...), s: Session = Depends(db)):
+        """Copy another run's Walmart prices into this run (nothing is read again)."""
+        if s.get(Run, run_id) is None:
+            raise HTTPException(404, f"No run {run_id}")
+        if current_run(s) is not None:
+            return _walmart_added(request, 409, "A run is in progress; try again when it finishes.")
+        try:
+            copy_walmart(s, load_settings(config_path), run_id, from_run, data_dir)
+        except AttachError as e:
+            s.rollback()
+            return _walmart_added(request, 400, f"Not copied: {e}.")
+        return _walmart_added(request, 200)
+
+    @app.post("/runs/{run_id}/walmart/upload", response_class=HTMLResponse)
+    async def runs_walmart_upload(request: Request, run_id: int, file: UploadFile = File(...),
+                                  s: Session = Depends(db)):
+        """Add a Walmart List export file to this run (no new run, no browser)."""
+        if s.get(Run, run_id) is None:
+            raise HTTPException(404, f"No run {run_id}")
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            return _walmart_added(request, 400, "That file is too big to be a Walmart List export.")
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return _walmart_added(request, 400, "The file is not UTF-8 text.")
+        if current_run(s) is not None:
+            return _walmart_added(request, 409, "A run is in progress; try again when it finishes.")
+        try:
+            attach_walmart(s, load_settings(config_path), run_id, text,
+                           Path(file.filename or "walmart-list.tsv").name, data_dir)
+        except AttachError as e:
+            s.rollback()
+            return _walmart_added(request, 400, f"Not added: {e}.")
+        return _walmart_added(request, 200)
 
     @app.post("/attention/ignore")
     def attention_ignore(note: list[str] = Form([]), back: str = Form("/"), s: Session = Depends(db)):
@@ -418,7 +476,7 @@ def create_app(
         for e in events:
             e["details"] = ", ".join(f"{k}={v}" for k, v in e.items() if k not in ("ts", "event"))
         return page(request, "run_detail.html", run=run, events=events,
-                    duration=fmt_duration(run.started_at, run.finished_at),
+                    duration=fmt_duration(run.started_at, run.finished_at), retry_wait=retry_wait_minutes(run_id),
                     savings=run_savings(s, run, load_settings(config_path)))
 
     @app.get("/savings", response_class=HTMLResponse)

@@ -48,7 +48,7 @@
   <div class="row">
     <div>
       <b>Run {{ rv.run.id }}</b> · {{ rv.run.started_at|when }} · {{ 'scheduled' if rv.run.trigger == 'schedule' else 'manual' }}
-      · {{ rv.duration }} · <span class="badge {{ 'b-strong_buy' if rv.run.status == 'completed' else 'b-high' }}">{{ rv.run.status }}</span>
+      · {{ rv.duration }}{% if wait and wait.retry_wait %} <span class="muted small">(includes a {{ wait.retry_wait }}-minute wait before the Amazon retry)</span>{% endif %} · <span class="badge {{ 'b-strong_buy' if rv.run.status == 'completed' else 'b-high' }}">{{ rv.run.status }}</span>
       · <a href="/runs/{{ rv.run.id }}">log</a>
     </div>
     <span class="spacer"></span>
@@ -62,6 +62,7 @@
 
   {% if wait and wait.waiting %}{% include "_walmart_wait.html" %}{% endif %}
   {% if wait %}{% for cls, text in wait.notes %}<div class="note {{ cls }}">{{ text }}</div>{% endfor %}{% endif %}
+  {% if wait and wait.missing %}{% include "_walmart_add.html" %}{% endif %}
   {% for store in rv.blocked %}
     <div class="note bad">
       <b>{{ store|title }} was blocked by a bot check</b> (the app never solves these). Open the browser profile,

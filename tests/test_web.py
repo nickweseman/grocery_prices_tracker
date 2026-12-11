@@ -502,3 +502,46 @@ def test_old_amazon_only_run_shows_no_banner(client, s):
     run = make_run(s)  # a fixed day in the past
     obs(s, run, m, "amazon", "4.00")
     assert "Waiting for your Walmart export" not in client.get("/").text
+
+
+def test_add_walmart_to_a_chosen_run(client, s, tmp_path):
+    """A re-run that read Amazon only can take Walmart prices from an earlier run, or from a file."""
+    from arbiter.db.models import Run
+
+    m = milk(s)
+    first = make_run(s)
+    obs(s, first, m, "amazon", "4.00")
+    obs(s, first, m, "walmart", "3.00")
+    second = make_run(s, day=1)
+    obs(s, second, m, "amazon", "4.10")
+    page = flat(client.get(f"/?run={second.id}").text)
+    assert "This run has no Walmart prices." in page and f'<option value="{first.id}">Run {first.id}' in page
+    r = client.post(f"/runs/{second.id}/walmart/copy", data={"from_run": second.id})
+    assert r.status_code == 400 and "Not copied" in r.text
+    r = client.post(f"/runs/{second.id}/walmart/copy", data={"from_run": first.id})
+    assert r.status_code == 200 and r.headers.get("HX-Refresh") == "true"
+    page = flat(client.get(f"/?run={second.id}").text)
+    assert "This run has no Walmart prices." not in page and f"Walmart prices copied from run {first.id}" in page
+    assert s.query(Observation).filter_by(run_id=second.id, store="walmart").count() == 1
+
+    third = make_run(s, day=2)
+    obs(s, third, m, "amazon", "4.20")
+    tsv = "Walmart ID\tProduct Name\tPrice\tStock Status\tWalmart Cash\n111\tGreat Value Milk, 128 fl oz\t$2.90\tIn Stock\t—\n"
+    r = client.post(f"/runs/{third.id}/walmart/upload", files={"file": ("Walmart-List-x.tsv", tsv.encode())})
+    assert r.status_code == 200 and r.headers.get("HX-Refresh") == "true"
+    assert s.query(Observation).filter_by(run_id=third.id, store="walmart").one().list_price == D("2.90")
+    r = client.post(f"/runs/{third.id}/walmart/upload", files={"file": ("Walmart-List-y.tsv", tsv.encode())})
+    assert r.status_code == 400 and "already has Walmart prices" in r.text
+    assert client.post("/runs/999/walmart/copy", data={"from_run": first.id}).status_code == 404
+
+
+def test_duration_mentions_the_retry_wait(client, s, tmp_path):
+    from arbiter.runlog import RunLog
+
+    m = milk(s)
+    run = make_run(s)
+    obs(s, run, m, "amazon", "4.00")
+    obs(s, run, m, "walmart", "3.00")
+    RunLog(tmp_path / "data" / "logs" / f"run-{run.id}.jsonl").event("retry_scheduled", store="amazon", minutes=20)
+    assert "includes a 20-minute wait before the Amazon retry" in flat(client.get(f"/runs/{run.id}").text)
+    assert "includes a 20-minute wait before the Amazon retry" in flat(client.get(f"/?run={run.id}").text)

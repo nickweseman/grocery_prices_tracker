@@ -60,7 +60,7 @@ def pythonw() -> Path:
 
 
 def task_xml(description: str, trigger: str, command: Path, arguments: str, workdir: Path, user: str,
-             time_limit: str) -> str:
+             time_limit: str, instances: str = "IgnoreNew") -> str:
     e = escape
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="{NS}">
@@ -78,7 +78,7 @@ def task_xml(description: str, trigger: str, command: Path, arguments: str, work
     </Principal>
   </Principals>
   <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <MultipleInstancesPolicy>{instances}</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
@@ -132,7 +132,9 @@ def install_plan(settings: Settings, user: str | None = None, python: Path | Non
              out_dir / "price-check.xml"),
         Task(WEB_APP, "at logon, runs `arbiter serve` (http://127.0.0.1:%d)" % settings.web.port,
              task_xml("Grocery Price Arbiter: the review web app on this computer only.",
-                      logon, python, "-m arbiter.cli serve", project, user, "PT0S"),  # no time limit
+                      # No time limit. "Run" while it runs restarts it: Task Scheduler stops the old
+                      # instance and `arbiter serve` stops any old server still on the port.
+                      logon, python, "-m arbiter.cli serve", project, user, "PT0S", instances="StopExisting"),
              out_dir / "web-app.xml"),
     ]
 

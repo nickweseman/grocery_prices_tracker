@@ -1,0 +1,22 @@
+{# A finished run that read Amazon but has no Walmart prices: add them without reading anything again. #}
+<div class="panel" id="walmart-add">
+  <b>This run has no Walmart prices.</b> Add them here; nothing is read again and no new run starts.
+  <div class="row" style="margin-top:.4rem">
+    {% if wait.sources %}
+    <form hx-post="/runs/{{ wait.run_id }}/walmart/copy" hx-target="#walmart-add-msg" hx-swap="innerHTML" class="row">
+      <select name="from_run" aria-label="Run to copy Walmart prices from">
+        {% for src in wait.sources %}<option value="{{ src.id }}">Run {{ src.id }} · {{ src.when }} · {{ src.n }} Walmart prices</option>{% endfor %}
+      </select>
+      <button type="submit" title="Uses the Walmart prices that run already has">Copy Walmart prices</button>
+    </form>
+    <span class="muted small">or</span>
+    {% endif %}
+    <form hx-post="/runs/{{ wait.run_id }}/walmart/upload" hx-encoding="multipart/form-data" hx-target="#walmart-add-msg"
+          hx-swap="innerHTML" hx-trigger="change from:#walmart-add-file">
+      <input type="file" id="walmart-add-file" name="file" accept=".tsv,.txt,.csv,text/tab-separated-values" hidden>
+      <button type="button" class="{{ 'secondary' if wait.sources }}" onclick="this.form.reset(); document.getElementById('walmart-add-file').click()"
+              title="A Walmart-List-*.tsv your bookmarklet saved">Add a Walmart export file to this run</button>
+    </form>
+  </div>
+  <div id="walmart-add-msg"></div>
+</div>

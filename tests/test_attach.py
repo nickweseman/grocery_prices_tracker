@@ -235,3 +235,50 @@ def test_cli_attach_walmart(session, items, tmp_path, db_path, monkeypatch):
     assert f"to run {run.id}: 2 read" in r.output and shown and shown[0][0].startswith("Review ready")
     r = CliRunner().invoke(app, args + ["--run", str(run.id)])
     assert r.exit_code == 1 and "already has Walmart prices" in r.output
+
+
+# ---- copying Walmart prices from another run -------------------------------------------
+
+def test_copy_walmart_from_another_run(session, settings, items, tmp_path):
+    from arbiter.attach import COPIED, copy_walmart, walmart_sources
+
+    first = amazon_run(session, items, tmp_path, minutes_ago=60)
+    attach_walmart(session, settings, first.id, GOOD, "Walmart-List-a.tsv", tmp_path)
+    second = amazon_run(session, items, tmp_path, minutes_ago=10, trigger="manual")
+    assert [r.id for r, n in walmart_sources(session, second)] == [first.id]
+    assert walmart_sources(session, first) == []  # the second run has no Walmart prices to give
+    before = {o.option_id: o for o in walmart_obs(session, first.id)}
+
+    res = copy_walmart(session, settings, second.id, first.id, tmp_path)
+    assert res.walmart.read == 2 and res.saved is None
+    copies = walmart_obs(session, second.id)
+    assert {o.option_id: (o.list_price, o.scraped_at) for o in copies} == \
+        {k: (o.list_price, o.scraped_at) for k, o in before.items()}
+    assert len(walmart_obs(session, first.id)) == 2  # the source keeps its prices
+    evals = session.scalars(select(Evaluation).where(Evaluation.run_id == second.id)).all()
+    assert len(evals) == 2 and all(e.winner == "walmart" for e in evals)
+    assert not is_waiting(session, second)
+    [ev] = export_events(tmp_path, second.id)
+    assert ev["event"] == COPIED and ev["from_run"] == first.id and ev["copied"] == 2
+
+
+def test_copy_walmart_refusals(session, settings, items, tmp_path):
+    from arbiter.attach import copy_walmart
+
+    first = amazon_run(session, items, tmp_path, minutes_ago=60)
+    second = amazon_run(session, items, tmp_path, minutes_ago=10)
+    with pytest.raises(AttachError, match="has no Walmart prices"):
+        copy_walmart(session, settings, second.id, first.id, tmp_path)
+    with pytest.raises(AttachError, match="different run"):
+        copy_walmart(session, settings, second.id, second.id, tmp_path)
+    with pytest.raises(AttachError, match="no run with id 999"):
+        copy_walmart(session, settings, second.id, 999, tmp_path)
+    attach_walmart(session, settings, first.id, GOOD, "Walmart-List-a.tsv", tmp_path)
+    copy_walmart(session, settings, second.id, first.id, tmp_path)
+    with pytest.raises(AttachError, match="already has Walmart prices"):
+        copy_walmart(session, settings, second.id, first.id, tmp_path)
+    # Only the items the target run covered are copied.
+    milk, eggs = items
+    third = amazon_run(session, [milk], tmp_path, minutes_ago=5)
+    res = copy_walmart(session, settings, third.id, first.id, tmp_path)
+    assert res.walmart.read == 1 and [o.option_id for o in walmart_obs(session, third.id)] == [opt(milk, "walmart").id]
