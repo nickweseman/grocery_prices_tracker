@@ -38,7 +38,7 @@ The spec is SPEC.md (tracked as `spec.md`); build one phase at a time and record
 
 ## Working rules
 - Ask before deviating from SPEC.md; record approved deviations in SPEC.md.
-- Commit and push only when the user asks. Leave the `.idea/` changes out of commits.
+- Commit and push only when the user asks. Include the `.idea/` changes in commits (the user asked 2026-12-12; scan them for personal data like any other file).
 - No stealth or anti-detection in the browser: no hiding automation, no spoofing, no solving bot checks, and no routines that use the user's own visits to get automated runs past a check. On a challenge the store stops for that run. Bot checks are detected by URL, page text and elements (`challenge` in selectors.yaml; Walmart's press-and-hold by `#px-captcha`).
 - Live runs (`arbiter run`, `arbiter slots check`, page captures) open Edge on the user's desktop: say so and ask before starting. Amazon blocks around the 3rd automated page in ~20 minutes; keep page loads to a minimum and prefer offline fixtures.
 - `arbiter login` opens a normal, non-automated Edge window on the app profile; the user signs in there.
