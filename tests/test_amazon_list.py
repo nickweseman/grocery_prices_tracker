@@ -183,13 +183,17 @@ def test_pickup_amazon_export_starts_run_then_walmart_joins(session, items, tmp_
     save_export(downloads, f"Walmart-List-{TODAY}_06-10-00.tsv")
     assert w.poll_once() == [f"Walmart-List-{TODAY}_06-10-00.tsv: added to run {run_id}"]
     assert len(toasts) == 1
-    # A second Amazon export the same day is noted, not used; after a restart nothing repeats.
+    # A second Amazon export the same day starts a new run with this morning's Walmart prices
+    # copied in; after a restart nothing repeats.
     time.sleep(0.05)
     save_export(downloads, f"Amazon-List-{TODAY}_09-00-00.tsv", text=AMAZON)
-    assert w.poll_once() == [f"Amazon-List-{TODAY}_09-00-00.tsv: not used, run {run_id} already has Amazon prices"]
+    [line] = w.poll_once()
+    assert line.endswith(f"(Walmart copied from run {run_id})") and len(toasts) == 2
+    new = session.get(Run, int(line.split("started run ")[1].split(" ")[0]))
+    assert waiting_for(session, new) is None and len(walmart_obs(session, new.id)) == 2
     w.handled.clear()
     assert w.poll_once() == []
-    assert session.scalars(select(Run)).all() and len(session.scalars(select(Run)).all()) == 1
+    assert len(session.scalars(select(Run)).all()) == 2
 
 
 def test_pickup_ignores_an_amazon_export_from_another_day(session, items, tmp_path, watcher_env):

@@ -19,29 +19,46 @@
   <h1>Review</h1>
   <a class="small" href="/savings" title="Estimated savings against buying everything at Walmart">Saved to date: {{ saved_to_date|money }}</a>
   <span class="spacer"></span>
-  <form hx-post="/runs/start" hx-target="#progress" hx-swap="innerHTML" class="row">
-    {% if rv %}<input type="hidden" name="shown" value="{{ rv.run.id }}">{% endif %}
-    <select name="store" aria-label="Stores to check">
-      <option value="">Both stores</option>
-      <option value="walmart">Walmart only</option>
-      <option value="amazon">Amazon only</option>
-    </select>
-    <button type="submit" title="Opens Edge on this computer and reads today's prices">Run now</button>
-  </form>
-  {# The file picker opens from the button; choosing a file starts the run with Walmart prices from it. #}
-  <form id="walmart-upload" hx-post="/runs/upload-walmart" hx-encoding="multipart/form-data" hx-target="#upload-msg"
-        hx-swap="innerHTML" hx-include="[name='store']" hx-trigger="change from:#walmart-file">
-    <input type="file" id="walmart-file" name="file" accept=".tsv,.txt,.csv,text/tab-separated-values" hidden>
-    <button type="button" onclick="this.form.reset(); document.getElementById('walmart-file').click()"
-            title="Use the Walmart List file your bookmarklet saved, instead of reading Walmart in the browser">Upload Walmart List and Run</button>
-  </form>
+  {# Prices come from the two list exports (since 2026-12-12); the app picks them up from Downloads. #}
+  {% if amazon_list %}<a class="small" href="{{ amazon_list }}" target="_blank" rel="noopener">Open Amazon List</a>{% endif %}
+  {% if walmart_list %}<a class="small" href="{{ walmart_list }}" target="_blank" rel="noopener">Open Walmart List</a>{% endif %}
+  <details class="small">
+    <summary title="Pick one Amazon export and one Walmart export and compare exactly those two">Compare two files</summary>
+    <form hx-post="/exports/compare" hx-encoding="multipart/form-data" hx-target="#upload-msg" hx-swap="innerHTML"
+          class="panel" style="margin-top:.3rem">
+      <div><label>Amazon file <input type="file" name="amazon" accept=".tsv,.txt,.csv,text/tab-separated-values" required></label></div>
+      <div><label>Walmart file <input type="file" name="walmart" accept=".tsv,.txt,.csv,text/tab-separated-values" required></label></div>
+      <div class="muted">Makes a new run from exactly these two files: nothing is copied from other runs and
+        no browser opens. Older files are fine; the run notes their dates.</div>
+      <button type="submit">Run comparison</button>
+    </form>
+  </details>
+  <details class="small">
+    <summary title="Reads prices in Edge on this computer, one Amazon product page per item: Amazon's bot check often stops it">Read in Edge</summary>
+    <form hx-post="/runs/start" hx-target="#progress" hx-swap="innerHTML" class="row" style="margin-top:.3rem">
+      {% if rv %}<input type="hidden" name="shown" value="{{ rv.run.id }}">{% endif %}
+      <select name="store" aria-label="Stores to read">
+        <option value="walmart">Walmart (list page 1)</option>
+        <option value="amazon">Amazon (every product page)</option>
+        <option value="">Both stores</option>
+      </select>
+      <button type="submit" class="secondary">Run now</button>
+    </form>
+  </details>
 </div>
+<p class="muted small" style="margin:.2rem 0 .4rem">
+  <b>Automatic:</b> save an export with the bookmarklet and it lands in {{ export_folder }}; the app picks it up
+  within seconds. Each new file starts a fresh run with the <b>latest Amazon file and latest Walmart file from
+  today</b> (the store you did not just export is copied from today's newest run that has it). Today's first file
+  waits for the other store's. To compare a particular pair of files, use <i>Compare two files</i>.
+</p>
 <div id="upload-msg"></div>
 
 <div id="progress" hx-get="/runs/current{% if rv %}?shown={{ rv.run.id }}{% endif %}" hx-trigger="every 3s" hx-swap="innerHTML"></div>
 
 {% if not rv %}
-  <p class="panel">No finished runs yet. <a href="/items">Add items</a>, then click <b>Run now</b>.</p>
+  <p class="panel">No finished runs yet. <a href="/items">Add items</a>, then export your Amazon and Walmart Lists
+    with the bookmarklets.</p>
 {% else %}
 
 <div class="panel">
@@ -65,8 +82,9 @@
   {% if wait and wait.missing %}{% include "_walmart_add.html" %}{% endif %}
   {% for store in rv.blocked %}
     <div class="note bad">
-      <b>{{ store|title }} was blocked by a bot check</b> (the app never solves these). Open the browser profile,
-      clear the check by hand, close the window, then re-run {{ store|title }}.
+      <b>{{ store|title }} was blocked by a bot check</b> (the app never solves these). Export your
+      {{ store|title }} List instead, or open the browser profile, clear the check by hand, close the window,
+      then re-run {{ store|title }}.
       <div class="row" style="margin-top:.4rem">
         <button class="secondary" hx-post="/login" hx-target="#login-msg-{{ store }}">Open browser profile</button>
         <button class="secondary" hx-post="/runs/start" hx-vals='{"store": "{{ store }}", "shown": "{{ rv.run.id }}"}' hx-target="#progress">Re-run {{ store|title }}</button>

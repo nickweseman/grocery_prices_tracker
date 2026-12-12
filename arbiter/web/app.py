@@ -21,7 +21,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from arbiter import carts as cartstep
 from arbiter.attach import (
-    AttachError, attach_export, copy_walmart, export_events, waiting_for,
+    AttachError, attach_export, compare_files, copy_walmart, export_events, waiting_for,
     walmart_sources,
 )
 from arbiter import items as catalog
@@ -38,8 +38,6 @@ from arbiter.review import (
     product_url, read_log, run_progress, warnings_of,
 )
 from arbiter.savings import run_savings, run_totals, savings_history
-from arbiter.stores.base import ParseError
-from arbiter.stores.walmart_file import parse_walmart_list_file
 from arbiter.exports import ExportWatcher, export_folder
 from arbiter.web.charts import history_series, item_chart_data, sparkline_svg
 from arbiter.web.jobs import Launcher
@@ -160,6 +158,8 @@ def create_app(
             sparks = {row.item.id: sparkline_svg(series.get(row.item.id, []), UNIT_LABEL[row.item.size_unit])
                       for row in rv.rows if row.winner}
         return page(request, "review.html", review=rv, settings=settings, sparks=sparks,
+                    amazon_list=settings.amazon.list_url, walmart_list=settings.walmart.list_url,
+                    export_folder=(watcher.folder if watcher and watcher.folder else export_folder(settings)),
                     saved_to_date=savings_history(s, settings).total,
                     wait=walmart_wait(s, r, settings) if r is not None else None)
 
@@ -176,7 +176,11 @@ def create_app(
                 notes.append(("", f"{store} prices from your export {e.get('file')}, "
                                   + (f"which started this run {at}." if e.get("started_run") else f"added {at}.")))
             elif e["kind"] == "copied":
-                notes.append(("", f"Walmart prices copied from run {e.get('from_run')} "
+                try:
+                    src = f", started {when(datetime.fromisoformat(e['from_started']))}"
+                except (KeyError, ValueError, TypeError):
+                    src = ""
+                notes.append(("", f"{store} prices copied from run {e.get('from_run')}{src} "
                                   f"({e.get('copied')} listings), not read again."))
             elif e["kind"] == "ignored":
                 notes.append(("warn", f"A later {store} export ({e.get('file')}) was not used: only the first export "
@@ -305,37 +309,33 @@ def create_app(
         launcher.start_run(store or None)
         return page(request, "_progress.html", progress=None, starting=True, failure=None, newer=None, shown=shown)
 
-    @app.post("/runs/upload-walmart", response_class=HTMLResponse)
-    async def runs_upload_walmart(request: Request, file: UploadFile = File(...), store: str = Form(""),
-                                  s: Session = Depends(db)):
-        """Start a run whose Walmart prices come from the list file the user exported."""
-        def reply(status: int, **ctx) -> HTMLResponse:
-            return page(request, "_upload_result.html", status_code=status, **ctx)
+    @app.post("/exports/compare", response_class=HTMLResponse)
+    async def exports_compare(request: Request, amazon: UploadFile = File(...), walmart: UploadFile = File(...),
+                              s: Session = Depends(db)):
+        """A run comparing exactly the two export files the user chose (no copying, no browser)."""
+        def reply(status: int, error: str) -> HTMLResponse:
+            return page(request, "_upload_result.html", status_code=status, error=error)
 
-        if store == "amazon":
-            return reply(400, error="Choose Both stores or Walmart only to use a Walmart List file.")
-        if store not in ("", "walmart"):
-            raise HTTPException(400, "store must be amazon or walmart")
-        data = await file.read(MAX_UPLOAD_BYTES + 1)
-        if len(data) > MAX_UPLOAD_BYTES:
-            return reply(400, error="That file is too big to be a Walmart List export.")
-        name = Path(file.filename or "walmart-list.tsv").name
+        files = {}
+        for store, f in (("amazon", amazon), ("walmart", walmart)):
+            name = Path(f.filename or "").name
+            if not name:
+                return reply(400, f"Choose a {store.title()} file.")
+            data = await f.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                return reply(400, f"{name} is too big to be a list export.")
+            try:
+                files[store] = (data.decode("utf-8-sig"), name)
+            except UnicodeDecodeError:
+                return reply(400, f"{name} is not UTF-8 text.")
+        if current_run(s) is not None:
+            return reply(409, "A run is in progress; try again when it finishes.")
         try:
-            read = parse_walmart_list_file(data.decode("utf-8-sig"), name)
-        except UnicodeDecodeError:
-            return reply(400, error="The file is not UTF-8 text.")
-        except ParseError as e:
-            return reply(400, error=f"Not used: {e}.")
-        if launcher.busy() or current_run(s) is not None:
-            return reply(409, error="A run or the cart step is using the browser; upload the file again when it finishes.")
-
-        saved = data_dir / "uploads" / f"{datetime.now():%Y%m%dT%H%M%S}_{re.sub(r'[^A-Za-z0-9._-]', '_', name)}"
-        saved.parent.mkdir(parents=True, exist_ok=True)
-        saved.write_bytes(data)
-        tracked = catalog.tracked_options(s, store="walmart")
-        missing = [o for o in tracked if o.listing_id not in read.offers]
-        launcher.start_run(store or None, walmart_file=saved)
-        return reply(200, read=read, filename=name, missing=missing, tracked=len(tracked), both=store == "")
+            res = compare_files(s, load_settings(config_path), files["amazon"], files["walmart"], data_dir)
+        except AttachError as e:
+            s.rollback()
+            return reply(400, f"Not compared: {e}.")
+        return HTMLResponse("", headers={"HX-Redirect": f"/?run={res.run_id}"})
 
     @app.post("/login", response_class=HTMLResponse)
     def open_login(s: Session = Depends(db)):

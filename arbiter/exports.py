@@ -2,11 +2,12 @@
 the bookmarklets' `Walmart-List-*.tsv` and `Amazon-List-*.tsv`.
 
 An export is added to today's run that is waiting for that store (it has the other store's
-prices) when it was saved after that run started. With no such run, and no run today that already
-has that store, the export starts today's run (only exports saved today do). While a run is in
-progress the file waits until it finishes. A later export of a store for a run that already has
-it is not used; the run log notes it so the review page can say so. Files saved while the app was
-not running are picked up when it starts (the first check runs at once).
+prices) when it was saved after that run started. Otherwise it starts a new run (only exports saved
+today, after today's runs started, do); the other store's prices are copied into it from today's
+latest run that has them, so a later export of either store gives a complete, fresh comparison
+(approved 2026-12-12). While a run is in progress the file waits until it finishes. Files saved
+while the app was not running are picked up when it starts (the first check runs at once); a file
+already used is not used again.
 """
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ from typing import Callable
 from sqlalchemy.orm import Session
 
 from arbiter.attach import (
-    AttachError, attach_export, export_events, export_store, failed_event, ignored_event, is_waiting, log_path,
-    runs_started_on, start_export_run, stores_priced,
+    AttachError, attach_export, export_events, export_store, failed_event, is_waiting, log_path,
+    runs_started_on, start_export_run,
 )
 from arbiter.config import Settings, load_settings
 from arbiter.notify import Notifier, review_ready_text, review_url, toast
@@ -137,13 +138,8 @@ class ExportWatcher:
             if self.notify:
                 self.notify(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
             return f"{path.name}: added to run {target.id}"
-        # A later export of a store for a run that already has that store's prices is noted.
-        has = next((r for r in today if saved_at > r.started_at and store in stores_priced(s, r.id)), None)
-        if has is not None:
-            RunLog(log_path(self.data_dir, has.id)).event(ignored_event(store), file=path.name)
-            return f"{path.name}: not used, run {has.id} already has {store.title()} prices"
-        # Otherwise today's first export starts today's run; files older than a run of today, or
-        # left in the folder from another day, do not.
+        # Otherwise the export starts a new run; files older than a run of today, or left in the
+        # folder from another day, do not.
         if datetime.fromtimestamp(path.stat().st_mtime).date() != date.today() or text is None:
             return ""
         if any(r.started_at >= saved_at for r in today):
@@ -153,6 +149,11 @@ class ExportWatcher:
         except AttachError as e:
             s.rollback()
             return f"{path.name}: not used: {e}"
+        if res.copied_from is not None:
+            if self.notify:
+                self.notify(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
+            other = "Walmart" if store == "amazon" else "Amazon"
+            return f"{path.name}: started run {res.run_id} ({other} copied from run {res.copied_from})"
         return f"{path.name}: started run {res.run_id}"
 
     def _failed(self, run_id: int, store: str, path: Path, error: str) -> str:

@@ -36,7 +36,9 @@ python -m venv .venv
    Amazon List ("Arbiter") in your own browser and click the Amazon export bookmarklet. The web
    app picks the file up from Downloads and starts today's run with the Amazon prices.
 2. Open your Walmart List and click the Walmart export bookmarklet. The Walmart prices are added
-   to the same run (either export can come first).
+   to the same run (either export can come first). Export again later in the day and the app
+   makes a new run with the latest file of each store; "Compare two files" on the review page
+   compares any pair of files you choose.
 3. Open the review at <http://127.0.0.1:8765>, tick what to buy, then "Add approved to carts".
 4. Open each store's cart link in your own browser, then click "mark … added" on the cart page.
    The app never checks out or places an order.
@@ -45,7 +47,7 @@ python -m venv .venv
 
 | Page | What it is for |
 | --- | --- |
-| Review | The latest run: winner, edge and tiers per item, with a 90-day price sparkline; "Run now" and "Upload Walmart List and Run" |
+| Review | The latest run: winner, edge and tiers per item, with a 90-day price sparkline; links to both lists, "Compare two files" (a chosen Amazon and Walmart file), and "Run now" under "Read in Edge" |
 | Items | The catalog: add, edit, deactivate, delete; CSV import and export |
 | Item page | Store listings and sizes, price-history chart, every price seen |
 | Runs | Past runs, their logs and estimated savings |

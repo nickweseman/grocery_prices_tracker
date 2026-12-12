@@ -6,6 +6,11 @@ automated Amazon read is paused (Amazon's bot check), so the day's first export 
 starts a run with that store only, and the other store's export is added to it: no browser, no
 store read again. Same parsing and rules as "Upload Walmart List and Run". Only the first export
 of a store for a run is used.
+
+Later exports (approved 2026-12-12): once today has a run with a store's prices, a new export of
+that store starts a new run, and the other store's prices are copied into it from today's latest
+run that has them, so every run after the first pair is complete at once. Prices are only copied
+from today's runs; earlier runs are never changed.
 """
 from __future__ import annotations
 
@@ -39,6 +44,10 @@ FILE_PREFIX = {"walmart": "Walmart-List-", "amazon": "Amazon-List-"}
 
 def attached_event(store: str) -> str:
     return f"{store}_attached"
+
+
+def copied_event(store: str) -> str:
+    return f"{store}_copied"
 
 
 def ignored_event(store: str) -> str:
@@ -77,6 +86,7 @@ class AttachResult:
     strong_buys: int = 0
     buys: int = 0
     warnings: list[str] = field(default_factory=list)
+    copied_from: int | None = None  # the run the other store's prices were copied from
 
 
 def log_path(data_dir: Path, run_id: int) -> Path:
@@ -178,7 +188,7 @@ def attach_walmart(session: Session, settings: Settings, run_id: int, text: str,
 
 
 def attach_export(session: Session, settings: Settings, run_id: int, store: str, text: str, filename: str,
-                  data_dir: Path) -> AttachResult:
+                  data_dir: Path, record_slots: bool = True) -> AttachResult:
     """Add an export's prices for `store` to a run that read only the other store, and re-evaluate it.
 
     Raises AttachError (nothing changed) when the run cannot take it or the file is not an export."""
@@ -201,7 +211,7 @@ def attach_export(session: Session, settings: Settings, run_id: int, store: str,
                                  if store == "walmart" else ""))
         if other not in read_stores:
             raise AttachError(f"run {run_id} did not read {other.title()}")
-        read = _parse(store, text, filename, session)
+        read = _parse(store, text, filename, session if record_slots else None)
         saved = _save_upload(data_dir, text, filename)
 
         log = RunLog(log_path(data_dir, run_id))
@@ -234,29 +244,76 @@ def attach_export(session: Session, settings: Settings, run_id: int, store: str,
         lock.__exit__(None, None, None)
 
 
+def latest_priced_run(session: Session, store: str, exclude: int | None = None, day: date | None = None) -> Run | None:
+    """Today's (local date) latest finished run with prices for `store`."""
+    return next((r for r in runs_started_on(session, day)
+                 if r.id != exclude and r.status in FINISHED and store in stores_priced(session, r.id)), None)
+
+
 def start_export_run(session: Session, settings: Settings, store: str, text: str, filename: str,
-                     data_dir: Path) -> AttachResult:
-    """Start a run from one store's export (no browser): the run then waits for the other store's
-    export. Raises AttachError (no run made) when the file is not an export."""
+                     data_dir: Path, copy_other: bool = True, record_slots: bool = True) -> AttachResult:
+    """Start a run from one store's export (no browser). The other store's prices are copied from
+    today's latest run that has them; with none, the run waits for the other store's export.
+    Raises AttachError (no run made) when the file is not an export."""
     from arbiter.pricecheck import run_price_check
 
     data_dir = Path(data_dir)
     lock = _lock(data_dir)
     try:
-        read = _parse(store, text, filename, session)
+        read = _parse(store, text, filename, session if record_slots else None)
         saved = _save_upload(data_dir, text, filename)
         kw = {f"{store}_list": read, f"{store}_source": filename}
         result = run_price_check(session, settings, {}, stores=(store,), trigger="export", data_dir=data_dir, **kw)
         RunLog(log_path(data_dir, result.run_id)).event(attached_event(store), file=filename, saved=saved.name,
                                                         started_run=True)
         res = result.stores[0]
+        other = next(s for s in EXPORT_STORES if s != store)
+        source = latest_priced_run(session, other, exclude=result.run_id) if copy_other else None
+        if source is not None:
+            _copy_prices(session, settings, result.run_id, source.id, other, data_dir)
         tiers = dict(session.execute(
             select(Evaluation.cross_tier, func.count()).where(Evaluation.run_id == result.run_id)
             .group_by(Evaluation.cross_tier)).all())
         return AttachResult(result.run_id, filename, saved, res, tiers.get("strong_buy", 0), tiers.get("buy", 0),
-                            result.error_summary.split("; ") if result.error_summary else [])
+                            result.error_summary.split("; ") if result.error_summary else [],
+                            copied_from=source.id if source is not None else None)
     finally:
         lock.__exit__(None, None, None)
+
+
+def add_export(session: Session, settings: Settings, text: str, filename: str, data_dir: Path,
+               run_id: int | None = None) -> tuple[AttachResult, bool]:
+    """Use a list export (either store), as the watcher does: add it to `run_id`, else to today's
+    latest run waiting for that store, else start a run with it. Returns the result and whether a
+    run was started. Raises AttachError (nothing changed) when it cannot be used."""
+    store = export_store(filename, text)
+    if store is None:
+        raise AttachError("not a list export: the first line needs ASIN (Amazon) or Walmart ID (Walmart)")
+    if run_id is None and (run := waiting_run(session, store=store)) is not None:
+        run_id = run.id
+    if run_id is None:
+        return start_export_run(session, settings, store, text, filename, data_dir), True
+    return attach_export(session, settings, run_id, store, text, filename, data_dir), False
+
+
+def compare_files(session: Session, settings: Settings, amazon: tuple[str, str], walmart: tuple[str, str],
+                  data_dir: Path) -> AttachResult:
+    """A run comparing exactly these two exports, each (text, filename), chosen by the user: nothing
+    is copied from other runs and no browser opens. Both files are checked before the run starts."""
+    for store, (text, name) in (("amazon", amazon), ("walmart", walmart)):
+        found = export_store(name, text)
+        if found != store:
+            raise AttachError(f"{name} is not {'an Amazon' if store == 'amazon' else 'a Walmart'} list export"
+                              + (f" (it is a {found.title()} one)" if found else ""))
+        try:
+            PARSERS[store](text, name)
+        except ParseError as e:
+            raise AttachError(f"{store.title()} list file {name}: {e}")
+    # A chosen file may be days old: it says nothing about the slots now, so it is not recorded.
+    first = start_export_run(session, settings, "amazon", amazon[0], amazon[1], data_dir, copy_other=False,
+                             record_slots=False)
+    return attach_export(session, settings, first.run_id, "walmart", walmart[0], walmart[1], data_dir,
+                         record_slots=False)
 
 
 def walmart_sources(session: Session, run: Run, days: int = 7) -> list[tuple[Run, int]]:
@@ -297,50 +354,62 @@ def copy_walmart(session: Session, settings: Settings, run_id: int, from_run_id:
     data_dir = Path(data_dir)
     lock = _lock(data_dir)
     try:
-        run = _check_target(session, run_id)
-        if from_run_id == run_id:
-            raise AttachError("choose a different run to copy Walmart prices from")
-        source = session.get(Run, from_run_id)
-        if source is None:
-            raise AttachError(f"no run with id {from_run_id}")
-        if source.status not in FINISHED:
-            raise AttachError(f"run {from_run_id} is {source.status}")
-        wanted = {o.id for o in tracked_options(session, _run_items(data_dir, run_id), store="walmart")}
-        src = list(session.scalars(select(Observation).where(
-            Observation.run_id == from_run_id, Observation.store == "walmart").order_by(Observation.id)))
-        if not src:
-            raise AttachError(f"run {from_run_id} has no Walmart prices")
-        copied = [o for o in src if o.option_id in wanted]
-        if not copied:
-            raise AttachError(f"run {from_run_id} has no Walmart prices for the items in run {run_id}")
-        cols = [c.key for c in Observation.__table__.columns if c.key not in ("id", "run_id")]
-        for o in copied:
-            session.add(Observation(run_id=run_id, **{c: getattr(o, c) for c in cols}))
-
-        res = StoreResult("walmart", read=sum(o.available for o in copied),
-                          unavailable=sum(not o.available for o in copied))
-        log = RunLog(log_path(data_dir, run_id))
-        log.event(COPIED, from_run=from_run_id, copied=len(copied), skipped=len(src) - len(copied))
-        session.commit()
-        try:
-            evaluate_run(session, run_id, settings)
-            log.event("run_evaluated", run_id=run_id)
-        except Exception as e:  # keep the Walmart prices even if evaluation fails
-            session.rollback()
-            msg = f"evaluation failed: {type(e).__name__}: {e}"[:300]
-            run.error_summary = "; ".join(x for x in (run.error_summary, msg) if x)
-            session.commit()
-            log.event("evaluate_failed", error=msg)
-        tiers = dict(session.execute(
-            select(Evaluation.cross_tier, func.count()).where(Evaluation.run_id == run_id)
-            .group_by(Evaluation.cross_tier)).all())
-        return AttachResult(run_id, f"run {from_run_id}", None, res, tiers.get("strong_buy", 0),
-                            tiers.get("buy", 0))
+        _check_target(session, run_id)
+        return _copy_prices(session, settings, run_id, from_run_id, "walmart", data_dir)
     finally:
         lock.__exit__(None, None, None)
 
 
-EXPORT_EVENTS = {COPIED} | {f(s) for s in EXPORT_STORES for f in (attached_event, ignored_event, failed_event)}
+def _copy_prices(session: Session, settings: Settings, run_id: int, from_run_id: int, store: str,
+                 data_dir: Path) -> AttachResult:
+    """Copy one store's prices from another run into `run_id` and re-evaluate it (caller checks the
+    target and holds the lock). The copies keep the time they were read."""
+    from arbiter.items import tracked_options
+
+    run = session.get(Run, run_id)
+    name = store.title()
+    if from_run_id == run_id:
+        raise AttachError(f"choose a different run to copy {name} prices from")
+    source = session.get(Run, from_run_id)
+    if source is None:
+        raise AttachError(f"no run with id {from_run_id}")
+    if source.status not in FINISHED:
+        raise AttachError(f"run {from_run_id} is {source.status}")
+    wanted = {o.id for o in tracked_options(session, _run_items(data_dir, run_id), store=store)}
+    src = list(session.scalars(select(Observation).where(
+        Observation.run_id == from_run_id, Observation.store == store).order_by(Observation.id)))
+    if not src:
+        raise AttachError(f"run {from_run_id} has no {name} prices")
+    copied = [o for o in src if o.option_id in wanted]
+    if not copied:
+        raise AttachError(f"run {from_run_id} has no {name} prices for the items in run {run_id}")
+    cols = [c.key for c in Observation.__table__.columns if c.key not in ("id", "run_id")]
+    for o in copied:
+        session.add(Observation(run_id=run_id, **{c: getattr(o, c) for c in cols}))
+
+    res = StoreResult(store, read=sum(o.available for o in copied),
+                      unavailable=sum(not o.available for o in copied))
+    log = RunLog(log_path(data_dir, run_id))
+    log.event(copied_event(store), from_run=from_run_id, from_started=source.started_at.isoformat(),
+              copied=len(copied), skipped=len(src) - len(copied))
+    session.commit()
+    try:
+        evaluate_run(session, run_id, settings)
+        log.event("run_evaluated", run_id=run_id)
+    except Exception as e:  # keep the copied prices even if evaluation fails
+        session.rollback()
+        msg = f"evaluation failed: {type(e).__name__}: {e}"[:300]
+        run.error_summary = "; ".join(x for x in (run.error_summary, msg) if x)
+        session.commit()
+        log.event("evaluate_failed", error=msg)
+    tiers = dict(session.execute(
+        select(Evaluation.cross_tier, func.count()).where(Evaluation.run_id == run_id)
+        .group_by(Evaluation.cross_tier)).all())
+    return AttachResult(run_id, f"run {from_run_id}", None, res, tiers.get("strong_buy", 0),
+                        tiers.get("buy", 0), copied_from=from_run_id)
+
+
+EXPORT_EVENTS = {f(s) for s in EXPORT_STORES for f in (attached_event, copied_event, ignored_event, failed_event)}
 
 
 def export_events(data_dir: Path, run_id: int) -> list[dict]:

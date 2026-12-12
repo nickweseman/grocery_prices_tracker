@@ -1,5 +1,6 @@
 """Web app pages and actions, with a fake launcher (no browser, no subprocesses)."""
 import pytest
+from sqlalchemy import select
 from fastapi.testclient import TestClient
 
 from arbiter.db import open_session
@@ -252,36 +253,42 @@ def test_csv_import_export(client):
     assert r.status_code == 400 and "unknown columns" in r.text
 
 
-def test_upload_walmart_list_starts_a_run(client, launcher, s, tmp_path):
+AMAZON_FILE = "ASIN\tProduct Name\tPrice\nB00EXAMPL1\tRaspberries\t$4.00\n".encode()
+
+
+def test_compare_two_files_makes_one_run_from_exactly_those(client, launcher, s, tmp_path):
+    from arbiter.db.models import Observation, Run, SlotCheck
+
     add_pair(s, name="Raspberries", amazon_asin="B00EXAMPL1", walmart_item_id="10543665",
              amazon_size=D(12), walmart_size=D(12), size_unit="oz")
-    add_pair(s, name="Not listed", amazon_asin="B00EXAMPL2", walmart_item_id="999",
-             amazon_size=D(1), walmart_size=D(1), size_unit="oz")
-    assert "Upload Walmart List and Run" in client.get("/").text
-    data = (FIXTURES / "Walmart-List-2026-12-07.tsv").read_bytes()
-    r = client.post("/runs/upload-walmart", data={"store": ""},
-                    files={"file": ("Walmart-List-2026-12-07.tsv", data, "text/tab-separated-values")})
-    assert r.status_code == 200 and "Read 63 items" in r.text and "Amazon only" in r.text
-    assert "1 of your 2 tracked Walmart listings are not in the file" in r.text and "Not listed" in r.text
-    assert launcher.runs == [None]
-    saved = launcher.walmart_file
-    assert saved.parent == tmp_path / "data" / "uploads" and saved.read_bytes() == data
-    assert saved.name.endswith("_Walmart-List-2026-12-07.tsv")
+    page_ = client.get("/").text
+    assert "Compare two files" in page_ and "Read in Edge" in page_ and "latest Amazon file and latest Walmart file" in page_
+    assert "Upload Walmart List and Run" not in page_ and "Add export file" not in page_
+    walmart = (FIXTURES / "Walmart-List-2026-12-07.tsv").read_bytes()
+    r = client.post("/exports/compare", files={"amazon": ("Amazon-List-2026-12-01_06-00-00.tsv", AMAZON_FILE, "text/plain"),
+                                               "walmart": ("Walmart-List-2026-12-07.tsv", walmart, "text/plain")})
+    [run] = s.scalars(select(Run)).all()
+    assert r.status_code == 200 and r.headers.get("HX-Redirect") == f"/?run={run.id}"
+    assert run.trigger == "export" and launcher.runs == []  # no browser
+    s.expire_all()
+    stores = {o.store for o in s.scalars(select(Observation).where(Observation.run_id == run.id))}
+    assert stores == {"amazon", "walmart"}
+    assert s.scalars(select(SlotCheck)).all() == []  # a chosen, maybe old, file says nothing about slots now
+    review = client.get(f"/?run={run.id}").text
+    assert "Waiting for your" not in review and "Amazon-List-2026-12-01_06-00-00.tsv" in review
 
-    r = client.post("/runs/upload-walmart", data={"store": "walmart"}, files={"file": ("w.tsv", data, "text/plain")})
-    assert r.status_code == 409 and len(launcher.runs) == 1
 
+def test_compare_two_files_errors(client, launcher, s):
+    from arbiter.db.models import Run
 
-def test_upload_walmart_list_errors(client, launcher):
-    good = "Walmart ID\tPrice\n1111\t$4\n".encode()
-    r = client.post("/runs/upload-walmart", files={"file": ("x.tsv", "Name\tPrice\nMilk\t$4\n".encode(), "text/plain")})
-    assert r.status_code == 400 and "Walmart ID and Price" in r.text
-    r = client.post("/runs/upload-walmart", data={"store": "amazon"}, files={"file": ("x.tsv", good, "text/plain")})
-    assert r.status_code == 400 and "Walmart only" in r.text
-    r = client.post("/runs/upload-walmart", files={"file": ("x.tsv", bytes([0xFF, 0xFE, 0x41]), "text/plain")})
-    assert r.status_code == 400 and launcher.runs == []
-    r = client.post("/runs/upload-walmart", data={"store": "walmart"}, files={"file": ("x.tsv", good, "text/plain")})
-    assert r.status_code == 200 and "browser is not opened" in r.text and launcher.runs == ["walmart"]
+    walmart = (FIXTURES / "Walmart-List-2026-12-07.tsv").read_bytes()
+    r = client.post("/exports/compare", files={"amazon": ("Walmart-List-x.tsv", walmart, "text/plain"),
+                                               "walmart": ("Walmart-List-y.tsv", walmart, "text/plain")})
+    assert r.status_code == 400 and "is not an Amazon list export (it is a Walmart one)" in r.text
+    r = client.post("/exports/compare", files={"amazon": ("a.tsv", bytes([0xFF, 0xFE]), "text/plain"),
+                                               "walmart": ("w.tsv", walmart, "text/plain")})
+    assert r.status_code == 400 and "UTF-8" in r.text
+    assert s.scalars(select(Run)).all() == [] and launcher.runs == []
 
 
 def test_ignore_needs_attention_notes(client, s, settings):

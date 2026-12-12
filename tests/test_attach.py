@@ -168,21 +168,30 @@ def test_pickup_waits_while_a_run_is_in_progress(session, items, tmp_path, watch
     assert w.poll_once() == [f"Walmart-List-x.tsv: added to run {run.id}"]
 
 
-def test_later_export_is_noted_not_used(session, items, tmp_path, watcher_env):
+def test_later_export_starts_a_new_complete_run(session, items, tmp_path, watcher_env):
+    # Approved 2026-12-12: a later Walmart export starts a new run with the Amazon prices copied
+    # from today's latest run that has them; the first run is left as it was.
     w, downloads, toasts = watcher_env
     run = amazon_run(session, items, tmp_path)
     first = save_export(downloads, "Walmart-List-1.tsv", mtime=time.time() - 60)
     w.poll_once()
     save_export(downloads, "Walmart-List-2.tsv", text=export_text([("111", "Milk, 128 fl oz", "$9.99")]))
-    assert w.poll_once() == [f"Walmart-List-2.tsv: not used, run {run.id} already has Walmart prices"]
+    [line] = w.poll_once()
+    assert line.startswith("Walmart-List-2.tsv: started run ") and line.endswith(f"(Amazon copied from run {run.id})")
+    new_id = int(line.split("started run ")[1].split(" ")[0])
     session.expire_all()
     assert {o.list_price for o in walmart_obs(session, run.id)} == {D("3.00"), D("2.00")}
-    assert [e["event"] for e in export_events(tmp_path, run.id)] == [ATTACHED, IGNORED]
-    # A restart sees both files again: neither is added nor noted twice.
+    assert {o.list_price for o in walmart_obs(session, new_id)} == {D("9.99"), None}  # eggs not in this file
+    amazon = session.scalars(select(Observation).where(Observation.run_id == new_id,
+                                                       Observation.store == "amazon")).all()
+    assert {o.list_price for o in amazon} == {D("4.00")} and len(amazon) == 2
+    kinds = [(e["store"], e["kind"]) for e in export_events(tmp_path, new_id)]
+    assert kinds == [("walmart", "attached"), ("amazon", "copied")]
+    assert len(toasts) == 2  # review ready for each complete run
+    # A restart sees both files again: neither is used twice.
     w.handled.clear()
-    assert w.poll_once() == [] and len(export_events(tmp_path, run.id)) == 2 and len(toasts) == 1
+    assert w.poll_once() == [] and len(session.scalars(select(Run)).all()) == 2
     assert first.exists()
-
 
 def test_bad_export_is_logged_on_the_run(session, items, tmp_path, watcher_env):
     w, downloads, toasts = watcher_env

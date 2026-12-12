@@ -521,7 +521,7 @@ def attach_export_cmd(
     data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
 ):
     """Add a list export (either store) to a run that has the other store's prices, or start a run with it."""
-    from arbiter.attach import AttachError, attach_export, export_store, start_export_run, waiting_run
+    from arbiter.attach import AttachError, add_export, export_store
     from arbiter.notify import review_ready_text, review_url, toast
 
     settings = load_settings(config)
@@ -530,20 +530,15 @@ def attach_export_cmd(
     except (OSError, UnicodeDecodeError) as e:
         _fail(f"List file: {e}")
     store = export_store(file.name, text)
-    if store is None:
-        _fail("Not a list export: the first line needs ASIN (Amazon) or Walmart ID (Walmart).")
     with open_session(db) as s:
         try:
-            if run_id is None and (run := waiting_run(s, store=store)) is not None:
-                run_id = run.id
-            if run_id is None:
-                res = start_export_run(s, settings, store, text, file.name, data_dir)
-                typer.echo(f"Started run {res.run_id} with {store.title()} prices from {file.name}; "
-                           f"it waits for your {'Walmart' if store == 'amazon' else 'Amazon'} export.")
-            else:
-                res = attach_export(s, settings, run_id, store, text, file.name, data_dir)
+            res, started = add_export(s, settings, text, file.name, data_dir, run_id)
         except AttachError as e:
             _fail(f"Not added: {e}")
+        if started:
+            typer.echo(f"Started run {res.run_id} with {store.title()} prices from {file.name}; "
+                       f"it waits for your {'Walmart' if store == 'amazon' else 'Amazon'} export.")
+        run_id = None if started else res.run_id
         w = res.walmart
         typer.echo(f"{store.title()} from {file.name} in run {res.run_id}: {w.read} read, {w.unavailable} not available, "
                    f"{w.failed} not on the list. Copy kept as {res.saved}")
