@@ -52,3 +52,17 @@ walmart:
   # Folder the bookmarklet's export (Walmart-List-*.tsv) is saved to; the web app watches it and
   # adds a new export to that morning's run. null = the Windows Downloads folder.
   export_dir: null
+
+amazon:
+  # The Amazon List ("Arbiter") holding every tracked listing; export it with the Amazon
+  # bookmarklet. Add each new Amazon listing to this list as well as to the app's catalog.
+  list_url: "https://www.amazon.com/hz/wishlist/ls/34INCZ1HCAGON"
+  # The list has no Subscribe & Save prices: use the S&S discount from a product-page read at
+  # most this many days old.
+  sns_carry_days: 30
+
+slots:
+  # The listing the timed slot check loads: sweet potatoes ship only through same-day grocery
+  # slots (2026-12-12 10:50 "cannot be shipped"), unlike strawberries, which also come by
+  # 30-minute delivery ("Arrives in 18 minutes") all day.
+  probe_asin: B079M54HW4

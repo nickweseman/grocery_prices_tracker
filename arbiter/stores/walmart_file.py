@@ -133,13 +133,13 @@ def parse_walmart_list_file(text: str, filename: str | None = None, today: date 
 
 
 class FileListAdapter:
-    """Stands in for the Walmart list page in a run: the list was already read from a file."""
+    """Stands in for a store's list page in a run: the list was already read from a file."""
 
-    store = STORE
     page = None
 
-    def __init__(self, read: ListRead):
+    def __init__(self, read: ListRead, store: str = STORE):
         self.read = read
+        self.store = store
 
     def read_list(self) -> ListRead:
         return self.read

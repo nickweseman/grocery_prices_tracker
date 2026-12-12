@@ -20,7 +20,7 @@ UNIT_LABEL = {"oz": "oz", "fl_oz": "fl oz", "count": "ct"}
 CROSS_LABEL = {"strong_buy": "Strong Buy", "buy": "Buy", "neutral": "Neutral"}
 HIST_LABEL = {"great": "Great price", "typical": "Typical", "high": "High price"}
 STORE_LEVEL = ("blocked", "signed out", "skipped")  # shown once in the header, not per item
-NOT_ATTENTION = (*STORE_LEVEL, "Walmart status", "out of stock on the Walmart list")  # out of stock is "not available", not a problem
+NOT_ATTENTION = (*STORE_LEVEL, "Walmart status", "out of stock on the Walmart list", "S&S estimated")  # out of stock is "not available", not a problem
 
 
 def local(dt: datetime | None) -> datetime | None:
@@ -200,7 +200,8 @@ def amazon_cell(item: Product, option: Option | None, obs: Observation | None, u
             else:
                 c.notes.append(f"{amt} coupon" + (" (also S&S)" if obs.coupon_applies_to_sns else ""))
         if obs.sns_price is not None:
-            c.notes.append(f"S&S ${obs.sns_price:.2f}")
+            est = next((w for w in warnings_of(obs) if w.startswith("S&S estimated")), None)
+            c.notes.append(f"S&S ${obs.sns_price:.2f}" + (f" (estimated: {est.split(': ', 1)[1]})" if est else ""))
         if net and net.channel == "sns":
             c.notes.append("S&S is cheaper")
     return c

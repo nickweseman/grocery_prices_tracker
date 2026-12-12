@@ -193,7 +193,7 @@ def plan(tmp_path, daily_at="06:00"):
 
 
 def test_price_check_task(tmp_path):
-    check, web = plan(tmp_path, "06:15")
+    check, web, _ = plan(tmp_path, "06:15")
     assert check.name == "Arbiter price check" and web.name == "Arbiter web app"
     x = ET.fromstring(check.xml.split("\n", 1)[1])
     assert x.find("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS).text == "2026-12-08T06:15:00"
@@ -204,10 +204,27 @@ def test_price_check_task(tmp_path):
     assert x.find("t:Actions/t:Exec/t:WorkingDirectory", NS).text == r"C:\proj"
     assert x.find("t:Settings/t:DisallowStartIfOnBatteries", NS).text == "false"
     assert x.find("t:Settings/t:ExecutionTimeLimit", NS).text == "PT3H"
+    assert x.find("t:Settings/t:Enabled", NS).text == "false"  # schedule.amazon_read is off by default
+    on = scheduler.install_plan(Settings.model_validate({"schedule": {"amazon_read": True}}), user="u",
+                                python=Path("p"), project=Path("c"), out_dir=tmp_path)[0]
+    assert ET.fromstring(on.xml.split("\n", 1)[1]).find("t:Settings/t:Enabled", NS).text == "true"
+
+
+def test_slot_check_task(tmp_path):
+    *_, slots = plan(tmp_path)
+    assert slots.name == "Arbiter slot check"
+    x = ET.fromstring(slots.xml.split("\n", 1)[1])
+    starts = [e.text for e in x.findall("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS)]
+    assert starts[0] == "2026-12-08T05:00:00" and starts[-1] == "2026-12-08T22:00:00" and len(starts) == 13
+    assert x.find("t:Actions/t:Exec/t:Arguments", NS).text == "-m arbiter.cli slots check"
+    assert x.find("t:Settings/t:Enabled", NS).text == "true"
+    off = scheduler.install_plan(Settings.model_validate({"slots": {"enabled": False}}), user="u",
+                                 python=Path("p"), project=Path("c"), out_dir=tmp_path)
+    assert [t.name for t in off] == ["Arbiter price check", "Arbiter web app"]
 
 
 def test_web_app_task(tmp_path):
-    _, web = plan(tmp_path)
+    _, web, _ = plan(tmp_path)
     x = ET.fromstring(web.xml.split("\n", 1)[1])
     assert x.find("t:Triggers/t:LogonTrigger/t:UserId", NS).text == "PC\\someone"
     assert x.find("t:Actions/t:Exec/t:Arguments", NS).text == "-m arbiter.cli serve"

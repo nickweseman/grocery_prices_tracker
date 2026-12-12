@@ -1,6 +1,7 @@
-"""Delete old debug files: data/debug/<run-id>/ folders older than 14 days (see spec, Logging).
+"""Delete old debug files: data/debug/<run-id>/ folders, and the slot check's
+data/debug/slots/<YYYYMMDD>/ folders, older than 14 days (see spec, Logging).
 
-Only folders named by a run id directly under data/debug are touched. Anything else there
+Only those folders are touched. Anything else there
 (hand-made capture folders) and every other part of data/ (backups, uploads, the browser
 profile) is left alone.
 """
@@ -43,14 +44,21 @@ def _size(folder: Path) -> int:
 
 
 def old_debug_folders(data_dir: Path, days: int = DEBUG_KEEP_DAYS, now: float | None = None) -> list[Path]:
-    """Run-id folders under data/debug whose newest file is more than `days` old."""
+    """Run-id folders under data/debug, and date folders under data/debug/slots, whose newest file
+    is more than `days` old."""
     root = Path(data_dir) / "debug"
     if not root.is_dir():
         return []
     cutoff = (now if now is not None else time.time()) - days * 86400
-    return sorted((p for p in root.iterdir()
-                   if p.is_dir() and not p.is_symlink() and p.name.isdigit() and _newest_mtime(p) < cutoff),
-                  key=lambda p: int(p.name))
+
+    def old(folder: Path, name_ok) -> list[Path]:
+        if not folder.is_dir():
+            return []
+        return sorted((p for p in folder.iterdir()
+                       if p.is_dir() and not p.is_symlink() and name_ok(p.name) and _newest_mtime(p) < cutoff),
+                      key=lambda p: int(p.name))
+
+    return old(root, str.isdigit) + old(root / "slots", lambda n: n.isdigit() and len(n) == 8)
 
 
 def clean_debug(data_dir: Path, days: int = DEBUG_KEEP_DAYS, now: float | None = None,

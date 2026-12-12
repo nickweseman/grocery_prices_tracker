@@ -174,7 +174,7 @@ def test_later_export_is_noted_not_used(session, items, tmp_path, watcher_env):
     first = save_export(downloads, "Walmart-List-1.tsv", mtime=time.time() - 60)
     w.poll_once()
     save_export(downloads, "Walmart-List-2.tsv", text=export_text([("111", "Milk, 128 fl oz", "$9.99")]))
-    assert w.poll_once() == [f"Walmart-List-2.tsv: not used, run {run.id} already has its Walmart export"]
+    assert w.poll_once() == [f"Walmart-List-2.tsv: not used, run {run.id} already has Walmart prices"]
     session.expire_all()
     assert {o.list_price for o in walmart_obs(session, run.id)} == {D("3.00"), D("2.00")}
     assert [e["event"] for e in export_events(tmp_path, run.id)] == [ATTACHED, IGNORED]

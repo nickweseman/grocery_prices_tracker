@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set active = 'slots' %}
+{% block title %}Amazon slots{% endblock %}
+{% block content %}
+<h1>Amazon delivery slots</h1>
+<p class="muted">Amazon releases same-day grocery delivery slots overnight or early morning. While they last, prices
+  and orders are normal; once they run out Amazon charges for delivery or says items cannot be shipped, and prices
+  read then cannot be ordered. The slot check loads one Amazon product page at set times
+  ({% if settings.slots.enabled %}{{ settings.slots.times|join(', ') }}{% else %}turned off{% endif %}), and each
+  Amazon list export is recorded too (marked <i>export</i>). A bot check stops the checks for the rest of that day.</p>
+
+{% if not days %}
+  <p class="muted">No slot checks yet. They start once the “Arbiter slot check” task is installed
+    (<code>arbiter schedule install</code>), or run one with <code>arbiter slots check</code>.</p>
+{% else %}
+<h2>By hour of day</h2>
+<p class="muted small">How often each state was seen at that hour over the last {{ window }} days.</p>
+<table>
+  <thead><tr><th>Hour</th><th>Open</th><th>Free (next day)</th><th>Delivery fee</th><th>Full</th></tr></thead>
+  <tbody>
+  {% for hour, counts in hours %}
+    <tr><td>{{ '%02d:00'|format(hour) }}</td>
+      <td>{% if counts.open %}<span class="badge b-strong_buy">{{ counts.open }}</span>{% endif %}</td>
+      <td>{% if counts.open_next_day %}<span class="badge b-buy">{{ counts.open_next_day }}</span>{% endif %}</td>
+      <td>{% if counts.fee %}<span class="badge b-low">{{ counts.fee }}</span>{% endif %}</td>
+      <td>{% if counts.full %}<span class="badge b-high">{{ counts.full }}</span>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>By day</h2>
+<table>
+  <tbody>
+  {% for day, marks in days %}
+    <tr><td style="white-space:nowrap">{{ day.strftime('%a %b %d') }}</td>
+      <td>{% for m in marks %}<span class="badge {{ m.badge }}" title="{{ m.detail or '' }}">{{ m.at.strftime('%H:%M') }} {{ m.label }}{% if m.source == 'export' %} · export{% endif %}</span> {% endfor %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

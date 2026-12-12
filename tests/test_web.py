@@ -481,7 +481,7 @@ def test_review_waits_for_walmart_export_then_reloads(client, s, tmp_path):
     evaluate_runs(s, Settings())
     page = flat(client.get("/").text)
     assert "Waiting for your Walmart export." in page and f'hx-get="/runs/{run.id}/walmart-wait"' in page
-    assert "arbiter attach-walmart" in page  # no watcher in tests
+    assert "arbiter attach-export" in page  # no watcher in tests
     r = client.get(f"/runs/{run.id}/walmart-wait")
     assert r.status_code == 200 and "Waiting for your Walmart export" in r.text and "HX-Refresh" not in r.headers
     obs(s, run, m, "walmart", "3.00")

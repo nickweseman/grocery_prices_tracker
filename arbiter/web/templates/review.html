@@ -47,7 +47,7 @@
 <div class="panel">
   <div class="row">
     <div>
-      <b>Run {{ rv.run.id }}</b> · {{ rv.run.started_at|when }} · {{ 'scheduled' if rv.run.trigger == 'schedule' else 'manual' }}
+      <b>Run {{ rv.run.id }}</b> · {{ rv.run.started_at|when }} · {{ {'schedule': 'scheduled', 'export': 'from your exports'}.get(rv.run.trigger, 'manual') }}
       · {{ rv.duration }}{% if wait and wait.retry_wait %} <span class="muted small">(includes a {{ wait.retry_wait }}-minute wait before the Amazon retry)</span>{% endif %} · <span class="badge {{ 'b-strong_buy' if rv.run.status == 'completed' else 'b-high' }}">{{ rv.run.status }}</span>
       · <a href="/runs/{{ rv.run.id }}">log</a>
     </div>

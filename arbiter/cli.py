@@ -511,6 +511,50 @@ def attach_walmart_cmd(
     toast(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
 
 
+@app.command("attach-export")
+def attach_export_cmd(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, help="An exported Amazon-List-*.tsv or Walmart-List-*.tsv"),
+    run_id: Optional[int] = typer.Option(None, "--run", help="Default: today's latest run waiting for this store; "
+                                                              "with none, the export starts a new run"),
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Add a list export (either store) to a run that has the other store's prices, or start a run with it."""
+    from arbiter.attach import AttachError, attach_export, export_store, start_export_run, waiting_run
+    from arbiter.notify import review_ready_text, review_url, toast
+
+    settings = load_settings(config)
+    try:
+        text = file.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        _fail(f"List file: {e}")
+    store = export_store(file.name, text)
+    if store is None:
+        _fail("Not a list export: the first line needs ASIN (Amazon) or Walmart ID (Walmart).")
+    with open_session(db) as s:
+        try:
+            if run_id is None and (run := waiting_run(s, store=store)) is not None:
+                run_id = run.id
+            if run_id is None:
+                res = start_export_run(s, settings, store, text, file.name, data_dir)
+                typer.echo(f"Started run {res.run_id} with {store.title()} prices from {file.name}; "
+                           f"it waits for your {'Walmart' if store == 'amazon' else 'Amazon'} export.")
+            else:
+                res = attach_export(s, settings, run_id, store, text, file.name, data_dir)
+        except AttachError as e:
+            _fail(f"Not added: {e}")
+        w = res.walmart
+        typer.echo(f"{store.title()} from {file.name} in run {res.run_id}: {w.read} read, {w.unavailable} not available, "
+                   f"{w.failed} not on the list. Copy kept as {res.saved}")
+        for m in res.warnings:
+            typer.secho(f"  {m}", fg=typer.colors.YELLOW)
+        if run_id is not None:
+            typer.echo(f"Review ready: {res.strong_buys} Strong Buys, {res.buys} Buys")
+    if run_id is not None:
+        toast(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
+
+
 @app.command("copy-walmart")
 def copy_walmart_cmd(
     from_run: int = typer.Option(..., "--from", help="The run whose Walmart prices are copied"),
@@ -761,6 +805,95 @@ def schedule_remove(yes: bool = typer.Option(False, "--yes", "-y", help="Skip th
             typer.echo(scheduler.run_schtasks(scheduler.delete_cmd(name)))
         except scheduler.SchtasksError as e:
             typer.secho(str(e), fg=typer.colors.YELLOW)
+
+
+def _set_amazon_read(config: Path, on: bool) -> None:
+    from arbiter import scheduler
+    from arbiter.settings_file import write_settings
+
+    settings = load_settings(config)
+    new = settings.model_copy(update={"schedule": settings.schedule.model_copy(update={"amazon_read": on})})
+    write_settings(config, new)
+    typer.echo(f"config.yaml: schedule.amazon_read = {'true' if on else 'false'}")
+    try:
+        typer.echo(scheduler.run_schtasks(scheduler.change_cmd(scheduler.PRICE_CHECK, enable=on)))
+    except scheduler.SchtasksError as e:
+        typer.secho(f"{e} (is the task installed? `arbiter schedule install`)", fg=typer.colors.YELLOW)
+
+
+@schedule_app.command("pause")
+def schedule_pause(config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config")):
+    """Turn off the daily automated Amazon read (schedule.amazon_read; the task stays installed)."""
+    _set_amazon_read(config, False)
+    typer.echo("The daily Amazon read is paused. Export your Amazon and Walmart Lists with the bookmarklets instead.")
+
+
+@schedule_app.command("resume")
+def schedule_resume(config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config")):
+    """Turn the daily automated Amazon read back on."""
+    _set_amazon_read(config, True)
+
+
+slots_app = typer.Typer(help="Amazon same-day delivery slots: the timed check and its timeline",
+                         no_args_is_help=True)
+app.add_typer(slots_app, name="slots")
+
+
+@slots_app.command("check")
+def slots_check(
+    db: Path = DbOpt,
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Load one Amazon grocery product page and record whether same-day slots are open (opens Edge)."""
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.slots import STATE_LABELS, check_slots
+    from arbiter.stores.base import load_selectors
+
+    settings = load_settings(config)
+    if not settings.slots.enabled:
+        typer.echo("The slot check is turned off (slots.enabled).")
+        return
+    try:
+        with RunLock(what="slot check"):
+            with open_session(db) as s:
+                res = check_slots(s, settings, load_selectors(), data_dir)
+    except AlreadyRunning as e:
+        typer.echo(f"Skipped: {e}")
+        return
+    if res.check is None:
+        typer.echo(f"Skipped: {res.skipped}")
+        return
+    c = res.check
+    typer.echo(f"{STATE_LABELS[c.state]} ({c.asin}): {c.detail or '-'}")
+    if settings.slots.notify:
+        from arbiter.notify import review_url, toast
+        from arbiter.slots import previous_slot_state, toast_text
+
+        with open_session(db) as s:
+            text = toast_text(c, previous_slot_state(s, c))
+        if text:
+            toast(*text, review_url(settings) + "slots")
+
+
+@slots_app.command("show")
+def slots_show(days: int = typer.Option(7, "--days"), db: Path = DbOpt):
+    """The recorded slot states, one line per day (local times)."""
+    from arbiter.review import local
+    from arbiter.slots import timeline
+
+    with open_session(db) as s:
+        rows = timeline(s, days=days)
+    if not rows:
+        typer.echo("No slot checks yet.")
+        return
+    by_day: dict = {}
+    for c in rows:
+        t = local(c.checked_at)
+        by_day.setdefault(t.date(), []).append(f"{t:%H:%M} {c.state}{'*' if c.source == 'export' else ''}")
+    for day, marks in by_day.items():
+        typer.echo(f"{day:%a %m-%d}: " + ", ".join(marks))
+    typer.echo("(* from a list export)")
 
 
 def _windowless_output() -> None:

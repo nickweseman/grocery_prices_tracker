@@ -44,3 +44,14 @@ def test_folder_with_a_recent_file_is_kept(tmp_path):
 
 def test_no_debug_folder(tmp_path):
     assert clean_debug(tmp_path).removed == []
+
+
+def test_removes_old_slot_check_days(tmp_path):
+    now = time.time()
+    slots = tmp_path / "debug" / "slots"
+    old = _folder(slots / "20261101", 20, now)
+    fresh = _folder(slots / "20261210", 1, now)
+    _folder(slots / "notes", 30, now)  # not a date folder
+    assert old_debug_folders(tmp_path, now=now) == [old]
+    clean_debug(tmp_path, now=now)
+    assert not old.exists() and fresh.exists() and (slots / "notes").exists()

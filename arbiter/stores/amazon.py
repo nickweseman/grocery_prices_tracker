@@ -49,6 +49,11 @@ def parse_amazon(page, sel: dict) -> Offer:
 
     avail_text = (first_text(page, sel["availability"]) or "").lower()
     unavailable = any(p in avail_text for p in sel["unavailable_text"])
+    delivery_text = (first_text(page, sel.get("delivery_block", [])) or "").lower()
+    if not unavailable and any(p in delivery_text for p in sel.get("undeliverable_text", [])):
+        # Same-day slots used up: the price is shown but the item cannot be ordered now.
+        unavailable = True
+        warnings.append("Amazon says it cannot deliver this item now (same-day slots full)")
 
     sold_by = first_text(page, sel["sold_by"])
     size_text = first_text(page, sel["size"]) or title

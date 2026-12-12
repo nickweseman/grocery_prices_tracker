@@ -17,7 +17,7 @@
     <tr>
       <td class="num"><a href="/runs/{{ r.id }}">{{ r.id }}</a></td>
       <td>{{ r.started_at|when }}</td>
-      <td>{{ 'scheduled' if r.trigger == 'schedule' else 'manual' }}</td>
+      <td>{{ {'schedule': 'scheduled', 'export': 'from your exports'}.get(r.trigger, 'manual') }}</td>
       <td>{{ (stores.get(r.id) or [])|sort|map('title')|join(', ') or '–' }}</td>
       <td><span class="badge {{ 'b-strong_buy' if r.status == 'completed' else ('b-neutral' if r.status == 'running' else 'b-high') }}">{{ r.status }}</span></td>
       <td class="num">{{ duration(r.started_at, r.finished_at) }}</td>

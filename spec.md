@@ -154,6 +154,18 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
   - The product name is checked against the catalog size, as with the list page.
 - **Walmart export pickup (Phase 5, approved 2026-12-08).** The web app watches the user's downloads folder (`walmart.export_dir`, default the Windows Downloads folder) for a new `Walmart-List-*.tsv`, checking every few seconds while it runs. A file is picked up when it was saved after the run it belongs to started. It attaches to the latest run started today (local date) that is waiting for Walmart: one that read Amazon but not Walmart (every scheduled run; a manual "Amazon only" run too). Its Walmart prices are added to that run with the same parsing and rules as an upload, and the run is re-evaluated: no new run, no browser, Amazon is not read again. The file is copied to `data/uploads/` and its name is written to the run log. Only the first export for a run is used; a later one is ignored, with a note on the review page that "Upload Walmart List and Run" starts a fresh run. If the web app was not running when the file was saved, the file is picked up when it starts. "Upload Walmart List and Run" stays as the manual way.
 - **Adding Walmart prices to a chosen run (requested 2026-12-11).** A finished run that read Amazon but has no Walmart prices (for example a manual Amazon re-run after a blocked morning run) shows a panel on its review page with two ways to add them, neither of which reads anything again or starts a new run: "Copy Walmart prices" from another finished run within 7 days that has them (newest first; the copies keep the time they were read; only the items the run covered are copied; written to the run log as `walmart_copied`), or "Add a Walmart export file to this run" (the same rules as the export pickup). The run is then re-evaluated. CLI: `arbiter copy-walmart --from <id> --run <id>` and `arbiter attach-walmart <tsv> --run <id>`. A run's duration notes when it includes the wait before the blocked-Amazon retry.
+- **Amazon List export (approved 2026-12-12).** Amazon's bot check stopped the automated 6:00 AM read on page 3 three mornings running (2026-12-11 to 12-12), so Amazon prices now come the same way as Walmart's: the user keeps every tracked Amazon listing on one Amazon List ("Arbiter", `amazon.list_url`) and exports it with a bookmarklet (`bookmarklet/export_amazon_list_bookmarklet.js`) in their own browser, as `Amazon-List-<local date>_<time>.tsv` with the columns ASIN, Product Name, Price, Size, Delivery, Coupon and Availability. The bookmarklet scrolls until the list shows "End of list" (Amazon loads long lists in batches). `stores/amazon_file.py` parses it into the same result as a list read, matched by ASIN. Rules:
+  - An item whose list entry shows a delivery charge of its own ("$9.95 delivery Tomorrow 6 AM - 8 AM": its usual grocery offer cannot be delivered, and only a pricier one is left) is not available on Amazon that run, with a note. When more than half the priced items show a charge it is a store-wide delivery fee (2026-12-11: $4.99 on every grocery item): nothing is marked, and the run says so.
+  - Coupons on the list are used: "Extra 10% off when you subscribe" is a Subscribe & Save coupon (not the cart); "Save 15%" or "Save $1.00" is a cart coupon.
+  - The list has no Subscribe & Save price. The S&S discount (a share of the list price; 5% on every S&S item so far) is taken from the listing's latest product-page read within `amazon.sns_carry_days` (30) and applied to the list price; the review shows it as "S&S $x (estimated: 5% off, as on the <date> product page)". A carried price is never the source of another carry.
+  - A size is checked only when the list shows one in the catalog's unit (Amazon's list size labels are loose, such as "Bite" or "0.5 PT" for 6 oz). Tracked listings missing from the file are "not on the Amazon list".
+- **Exports start the day's run (approved 2026-12-12).** The export pickup watches for `Amazon-List-*.tsv` as well as `Walmart-List-*.tsv`. An export is added to today's run that has the other store's prices but not this store's. With no such run, and no run today that already has this store's prices, today's first export (saved today, and after every run of today started) starts a run with that store only (trigger `export`, shown as "from your exports"; no browser), which then waits for the other store's export; the review banner names the store it waits for and links its list. A later export of a store for a run that already has it is noted, not used. The run log names each file (`<store>_attached`, with `started_run` for the export that started it). A run with one store's prices can take the other's from a file on its review page (`/runs/<id>/<store>/upload`). CLI: `arbiter attach-export <tsv> [--run <id>]` (either store; starts a run when none is waiting).
+- **Amazon same-day delivery slots (approved 2026-12-12).** Amazon releases the day's same-day grocery delivery slots overnight (about 8–10 PM) or early morning (6 AM or earlier). While they last, prices and orders are normal; once they run out (some time between about 10 AM and 2 PM) Amazon charges for delivery ("$4.99 delivery in 3 hours"), says "Sorry, our same-day delivery windows are currently full", or a product page still shows the price and "In Stock" but says "This item cannot be shipped to your selected delivery location" (seen 2026-12-12 10:50). Prices read then cannot be ordered. So:
+  - The product-page reader treats "cannot be shipped to your selected delivery location" or "delivery windows are currently full" in the buy box's delivery message (`delivery_block`, `undeliverable_text` in selectors.yaml) as not available, with a note.
+  - **Slot check.** `arbiter slots check` loads ONE Amazon product page (`slots.probe_asin`; default the first Produce listing) and records the state its delivery message shows: open, free next day ("FREE delivery Tomorrow ...": today's slots are gone), delivery fee, full, 30-min delivery ("Arrives in 18 minutes": Amazon's separate 30-minute service, which says nothing about the slots and is left out of the by-hour counts), or unclear; or bot check, signed out, failed. The "Arbiter slot check" task runs it at `slots.times` (default hourly 5 AM to 3 PM, 8 PM and 10 PM). A bot check or sign-in page stops the checks for the rest of that local day; it is recorded, never worked around. The page is saved to `data/debug/slots/<date>/` (kept 14 days) so the classification can be checked. Items differ: on 2026-12-12 strawberries said "Arrives in 18 minutes" (30-minute delivery) while sweet potatoes could not be shipped, so the user's check uses sweet potatoes (B079M54HW4), which ship only through same-day slots.
+  - Toasts (requested 2026-12-12, `slots.notify`): when a timed check's slot state differs from the last timed check that saw the slots, a toast says "Free slots available", "Free slots available (next day)", "$4.99 slots only" (the fee shown) or "No slots available"; clicking it opens the Slots page. Bot checks, failures, 30-min delivery and exports neither toast nor count as the previous state.
+  - Each Amazon export records the state its list shows (a store-wide fee: delivery fee; items with a delivery charge of their own: full; else open), and a run from an export taken while slots looked gone says prices may not be orderable.
+  - Table `slot_checks` (checked_at, source check|export, state, asin, detail). The Slots page shows each day's checks and, per hour of day, how often each state was seen, to learn when slots open and run out.
 - Prefer structured data where present (embedded JSON state, `application/ld+json`), then fall back to CSS selectors. Selectors live in a config file so they can be fixed without code changes.
 - Captured per item: availability, list price, Subscribe & Save price (Amazon), coupon type and value, Walmart Cash amount, sold-by (Amazon only; the Walmart list does not show it), displayed size text. Amazon's price is the "price to pay", never the strike-through typical price or the per-unit price. When a page has no size field, the size is read from the product title (Walmart: from the list item's name).
 - Each read's size is checked against the catalog size; a different size or unit is recorded as a warning on that observation.
@@ -348,7 +360,7 @@ After approval, the filler pass tries to get the Amazon cart to at least $25 and
 
 ## Running: CLI, schedule and headed mode
 
-The price check runs daily at 6:00 AM through Windows Task Scheduler and can be started any time from the command line or the web app's "Run now" button. Both paths call the same job code.
+The price check runs daily at 6:00 AM through Windows Task Scheduler and can be started any time from the command line or the web app's "Run now" button. Both paths call the same job code. Since 2026-12-12 the daily automated Amazon read is paused (`schedule.amazon_read: false`, approved): Amazon prices come from the user's Amazon List export, and the day's run starts from the first export (see Price collection).
 
 **CLI commands** (installed as `arbiter`)
 
@@ -364,10 +376,14 @@ The price check runs daily at 6:00 AM through Windows Task Scheduler and can be 
 | `arbiter schedule install [--dry-run]` / `remove` | Creates or removes the Windows scheduled tasks (`--dry-run` prints the `schtasks` commands and writes the task files only) |
 | `arbiter attach-walmart <tsv> [--run <id>]` | Adds an exported Walmart List to a run waiting for Walmart (what the export pickup does; default: today's latest waiting run) |
 | `arbiter copy-walmart --from <id> --run <id>` | Copies one run's Walmart prices into a run that read Amazon but not Walmart (nothing is read again) |
+| `arbiter attach-export <tsv> [--run <id>]` | Adds an Amazon or Walmart list export to a run waiting for that store, or starts a run with it |
+| `arbiter schedule pause` / `resume` | Turns the daily automated Amazon read off or on (`schedule.amazon_read` and the task) |
+| `arbiter slots check` / `show [--days 7]` | One Amazon same-day slot check (one product page) / the recorded slot states |
 
 **Scheduled tasks**
 
-- "Arbiter price check": daily at 6:00 AM, runs `arbiter run --store amazon --trigger schedule` (Amazon only since Phase 5; Walmart comes from the user's export). Set to "Run only when user is logged on" because a headed browser needs the interactive desktop; a locked screen is fine.
+- "Arbiter price check": daily at 6:00 AM, runs `arbiter run --store amazon --trigger schedule` (Amazon only since Phase 5; Walmart comes from the user's export). Installed disabled while `schedule.amazon_read` is off (since 2026-12-12).
+- "Arbiter slot check" (approved 2026-12-12): at each of `slots.times`, runs `arbiter slots check` (one Amazon product page; 15-minute limit). Not installed when `slots.enabled` is off. Set to "Run only when user is logged on" because a headed browser needs the interactive desktop; a locked screen is fine.
 - "Arbiter web app": runs `arbiter serve` at user logon, so the review screen is always at `http://127.0.0.1:8765`. Restartable (added 2026-12-11): `arbiter serve` stops an earlier `arbiter serve` still listening on the port (found with `netstat`, checked by its command line) and takes the port; any other program on the port is left alone and reported. The task stops its running instance when started again (`MultipleInstancesPolicy` StopExisting), so "Run" in Task Scheduler restarts the web app.
 - How they are registered (`arbiter/scheduler.py`): `schtasks /Create /TN <name> /XML <file> /F` with task files written to `data/schedule/`, because only the XML can say: also run on battery, no time limit for the web app (schtasks' default stops a task after 72 hours; the price check gets 3 hours for the 60-minute cap plus the blocked retry), and a 6:00 AM run missed while the computer was asleep or off starts as soon as it can. Both tasks start `.venv\Scripts\pythonw.exe -m arbiter.cli …` in the project folder, so no console window opens; their output goes to `data/logs/task-<command>.out`.
 - When the scheduled Amazon read finishes, a Windows toast says so and asks for the Walmart export (for example "Amazon prices ready (Amazon blocked: 0). Export your Walmart list to finish today's review"). Until the export arrives the review page shows a banner with the same request. When the export has been added, a second toast shows the counts (for example "Review ready: 3 Strong Buys, 5 Buys"). Clicking either toast opens the review screen.
@@ -397,6 +413,7 @@ Browser work started from the web app ("Run now", the Add form's fetch, "Open br
 | Item detail | Price-history chart (effective ¢/oz at each store over time), current tiers, all observations, product links |
 | Runs | List of past runs with status, duration, counts per tier, estimated savings, and the log and savings for each |
 | Savings | Estimated savings against buying at Walmart: total to date, by month, by run (see Estimated savings) |
+| Slots | Amazon same-day delivery slot states over the last 14 days: by hour of day and by day (approved 2026-12-12) |
 | Settings | Every config value from the next section, editable, with a "Reset to default" per field. Saving writes only the changed values into `config.yaml` with ruamel.yaml so its comments and layout stay (approved 2026-12-08), and offers "Re-evaluate all runs" when a change affects winners, tiers or size suggestions |
 
 Live progress: while a run is in progress, the Review page shows a progress bar (store, item n of N) fed by polling a `/runs/current` endpoint every 3 seconds.
@@ -439,6 +456,7 @@ browser:
   max_pages_per_store: 200
 
 schedule:
+  amazon_read: false     # the daily automated Amazon read (paused 2026-12-12)
   daily_at: "06:00"
   blocked_retry_min: 20
 
@@ -455,7 +473,17 @@ sizes:
 
 walmart:
   list_url: "https://www.walmart.com/lists/WL/<list-id>"   # one list holding every tracked item
-  export_dir: null   # folder the bookmarklet's export lands in; null = the Windows Downloads folder
+  export_dir: null   # folder the bookmarklets' exports land in (both stores); null = the Windows Downloads folder
+
+amazon:
+  list_url: "https://www.amazon.com/hz/wishlist/ls/<list-id>"   # one list holding every tracked listing
+  sns_carry_days: 30   # S&S discount from a product-page read at most this old
+
+slots:
+  enabled: true
+  notify: true         # toast when the slot state changes
+  times: ["05:00", "06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "20:00", "22:00"]
+  probe_asin: null     # the listing the slot check loads; null = the first Produce listing
 ```
 
 ## Errors, logging and testing

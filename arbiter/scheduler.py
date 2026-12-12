@@ -20,7 +20,8 @@ from arbiter.config import DATA_DIR, PROJECT_ROOT, Settings
 
 PRICE_CHECK = "Arbiter price check"
 WEB_APP = "Arbiter web app"
-TASK_NAMES = (PRICE_CHECK, WEB_APP)
+SLOT_CHECK = "Arbiter slot check"
+TASK_NAMES = (PRICE_CHECK, WEB_APP, SLOT_CHECK)
 NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 
 
@@ -43,6 +44,10 @@ def delete_cmd(name: str) -> list[str]:
     return ["schtasks", "/Delete", "/TN", name, "/F"]
 
 
+def change_cmd(name: str, enable: bool) -> list[str]:
+    return ["schtasks", "/Change", "/TN", name, "/ENABLE" if enable else "/DISABLE"]
+
+
 def show(cmd: list[str]) -> str:
     return subprocess.list2cmdline(cmd)
 
@@ -60,7 +65,7 @@ def pythonw() -> Path:
 
 
 def task_xml(description: str, trigger: str, command: Path, arguments: str, workdir: Path, user: str,
-             time_limit: str, instances: str = "IgnoreNew") -> str:
+             time_limit: str, instances: str = "IgnoreNew", enabled: bool = True) -> str:
     e = escape
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="{NS}">
@@ -88,7 +93,7 @@ def task_xml(description: str, trigger: str, command: Path, arguments: str, work
       <RestartOnIdle>false</RestartOnIdle>
     </IdleSettings>
     <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
+    <Enabled>{"true" if enabled else "false"}</Enabled>
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
@@ -112,23 +117,18 @@ def install_plan(settings: Settings, user: str | None = None, python: Path | Non
     python = python or pythonw()
     out_dir = out_dir or DATA_DIR / "schedule"
     at = settings.schedule.daily_at
-    start = f"{(today or date.today()).isoformat()}T{at}:00"
-    daily = f"""    <CalendarTrigger>
-      <StartBoundary>{start}</StartBoundary>
-      <Enabled>true</Enabled>
-      <ScheduleByDay>
-        <DaysInterval>1</DaysInterval>
-      </ScheduleByDay>
-    </CalendarTrigger>"""
+    daily = daily_trigger(today, at)
     logon = f"""    <LogonTrigger>
       <Enabled>true</Enabled>
       <UserId>{escape(user)}</UserId>
     </LogonTrigger>"""
-    return [
-        Task(PRICE_CHECK, f"daily at {at}, runs `arbiter run --store amazon --trigger schedule` (only when you are logged on)",
+    plan = [
+        Task(PRICE_CHECK, f"daily at {at}, runs `arbiter run --store amazon --trigger schedule` (only when you are logged on)"
+             + ("" if settings.schedule.amazon_read else "; created paused (schedule.amazon_read is off)"),
              task_xml("Grocery Price Arbiter: reads Amazon prices each morning. Walmart comes from your list export.",
                       daily, python, "-m arbiter.cli run --store amazon --trigger schedule", project, user,
-                      "PT3H"),  # 60-minute run cap, the blocked retry's 20-minute wait, then the retry
+                      "PT3H",  # 60-minute run cap, the blocked retry's 20-minute wait, then the retry
+                      enabled=settings.schedule.amazon_read),
              out_dir / "price-check.xml"),
         Task(WEB_APP, "at logon, runs `arbiter serve` (http://127.0.0.1:%d)" % settings.web.port,
              task_xml("Grocery Price Arbiter: the review web app on this computer only.",
@@ -137,6 +137,26 @@ def install_plan(settings: Settings, user: str | None = None, python: Path | Non
                       logon, python, "-m arbiter.cli serve", project, user, "PT0S", instances="StopExisting"),
              out_dir / "web-app.xml"),
     ]
+    if settings.slots.enabled and settings.slots.times:
+        times = sorted(set(settings.slots.times))
+        plan.append(Task(
+            SLOT_CHECK, f"daily at {', '.join(times)}, runs `arbiter slots check` (one Amazon page; only when you are logged on)",
+            task_xml("Grocery Price Arbiter: checks whether Amazon same-day grocery slots are open (one product page).",
+                     "\n".join(daily_trigger(today, t) for t in times), python, "-m arbiter.cli slots check",
+                     project, user, "PT15M"),
+            out_dir / "slot-check.xml"))
+    return plan
+
+
+def daily_trigger(today: date | None, at: str) -> str:
+    start = f"{(today or date.today()).isoformat()}T{at}:00"
+    return f"""    <CalendarTrigger>
+      <StartBoundary>{start}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>"""
 
 
 def write_xml(plan: list[Task]) -> None:

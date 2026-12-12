@@ -49,6 +49,10 @@ amazon:
   sns_only_coupon_text: ["first order"]
   availability: ["#availability", "#outOfStock"]
   unavailable_text: ["currently unavailable", "out of stock", "not available", "temporarily unavailable"]
+  # Delivery message in the buy box. Once the day's same-day grocery slots are used up, the page
+  # still shows the price and "In Stock" but says the item cannot be shipped (seen 2026-12-12 10:50).
+  delivery_block: ["#deliveryBlockMessage", "#mir-layout-DELIVERY_BLOCK", "#deliveryBlockContainer"]
+  undeliverable_text: ["cannot be shipped to your selected delivery location", "delivery windows are currently full"]
   sold_by:
     - "#merchantInfoFeature_feature_div .offer-display-feature-text-message"
     - "#sellerProfileTriggerId"

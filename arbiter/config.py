@@ -109,6 +109,9 @@ class Browser(_Section):
 
 
 class Schedule(_Section):
+    # The daily automated Amazon read. Off since 2026-12-12 (Amazon's bot check stopped it three
+    # mornings running): Amazon prices come from the user's Amazon List export instead.
+    amazon_read: bool = False
     daily_at: str = Field("06:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     blocked_retry_min: int = Field(20, ge=1)
 
@@ -140,6 +143,31 @@ class Walmart(_Section):
     export_dir: str | None = None
 
 
+class Amazon(_Section):
+    # The Amazon List holding every tracked listing (the user exports it with a bookmarklet).
+    list_url: str | None = Field(None, pattern=r"^https://www\.amazon\.com/hz/wishlist/ls/")
+    # An Amazon list export has no Subscribe & Save price: use the S&S discount from a product-page
+    # read at most this many days old.
+    sns_carry_days: int = Field(30, ge=0)
+
+
+TIME_OF_DAY = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class Slots(_Section):
+    # The timed check of Amazon same-day grocery delivery: one product page at each of these
+    # times (24-hour HH:MM). Takes effect after `arbiter schedule install`.
+    enabled: bool = True
+    # A Windows toast when the slot state changes (free / free next day / paid / none).
+    notify: bool = True
+    times: list[Annotated[str, Field(pattern=TIME_OF_DAY)]] = [
+        "05:00", "06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00",
+        "20:00", "22:00",
+    ]
+    # The listing checked. None: the first active Amazon listing in Produce (fresh grocery).
+    probe_asin: str | None = Field(None, pattern=r"^[A-Z0-9]{10}$")
+
+
 class Settings(_Section):
     cashback: Cashback = Cashback()
     minimums: Minimums = Minimums()
@@ -152,6 +180,8 @@ class Settings(_Section):
     sanity: Sanity = Sanity()
     sizes: Sizes = Sizes()
     walmart: Walmart = Walmart()
+    amazon: Amazon = Amazon()
+    slots: Slots = Slots()
 
 
 def load_settings(path: Path | str | None = None) -> Settings:

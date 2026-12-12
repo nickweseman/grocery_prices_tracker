@@ -152,6 +152,24 @@ class CartPlan(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
+class SlotCheck(Base):
+    """Amazon same-day grocery delivery, as seen at one moment (approved 2026-12-12).
+
+    Amazon releases the day's delivery slots overnight or early morning; prices and orders are
+    normal while they last. Later in the day it charges for delivery ("$4.99 delivery in 3 hours")
+    or says items cannot be shipped. The timed check and each Amazon list export record what they
+    saw, so the app can learn when slots open and close."""
+
+    __tablename__ = "slot_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, index=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)  # check | export
+    state: Mapped[str] = mapped_column(String, nullable=False)  # open | fee | full | blocked | signed_out | error
+    asin: Mapped[str | None] = mapped_column(String)
+    detail: Mapped[str | None] = mapped_column(Text)  # the delivery line or the reason
+
+
 class IgnoredWarning(Base):
     """A "Needs attention" note the user chose to ignore: never shown again for that option.
 

@@ -27,7 +27,7 @@ SECTION_TITLES = {
     "cashback": "Cashback", "minimums": "Free-delivery minimums", "tiers": "Cross-store tiers",
     "history": "Historical tiers", "filler": "Free-delivery filler", "browser": "Browser",
     "schedule": "Schedule", "web": "Web app", "sanity": "Needs attention", "sizes": "Size suggestions",
-    "walmart": "Walmart",
+    "walmart": "Walmart", "amazon": "Amazon", "slots": "Amazon delivery slots",
 }
 
 HELP: dict[tuple[str, str], str] = {
@@ -51,6 +51,9 @@ HELP: dict[tuple[str, str], str] = {
     ("browser", "burst_pause_sec"): "Longer pause after a burst of pages, in seconds (min, max).",
     ("browser", "burst_every_pages"): "Pages per burst (min, max).",
     ("browser", "max_pages_per_store"): "A run stops reading a store after this many pages.",
+    ("schedule", "amazon_read"): "The daily automated Amazon read. Off: Amazon prices come from your Amazon List "
+                                 "export. Takes effect after `arbiter schedule install` (or use `arbiter schedule "
+                                 "pause` / `resume`).",
     ("schedule", "daily_at"): "Time of the daily Amazon price check (24-hour HH:MM). "
                               "Takes effect after running `arbiter schedule install` again.",
     ("schedule", "blocked_retry_min"): "Minutes before a scheduled run retries listings Amazon blocked.",
@@ -62,7 +65,15 @@ HELP: dict[tuple[str, str], str] = {
     ("sizes", "suggest_smaller_threshold"): "Suggest a smaller size when it is at least this much cheaper per unit "
                                             "(0 = same or cheaper). Items can override it.",
     ("walmart", "list_url"): "Your Walmart List holding every tracked item (https://www.walmart.com/lists/...).",
-    ("walmart", "export_dir"): "Folder the bookmarklet's export is saved to. Empty = your Windows Downloads folder.",
+    ("walmart", "export_dir"): "Folder the bookmarklets' exports (Walmart and Amazon) are saved to. "
+                               "Empty = your Windows Downloads folder.",
+    ("amazon", "list_url"): "Your Amazon List holding every tracked listing (https://www.amazon.com/hz/wishlist/ls/...).",
+    ("slots", "enabled"): "Check Amazon same-day grocery delivery slots at the times below (one product page each).",
+    ("slots", "notify"): "Show a Windows toast when the slots change: free, free next day, paid only, or none.",
+    ("slots", "times"): "Times of the slot check (24-hour HH:MM). Takes effect after `arbiter schedule install`.",
+    ("slots", "probe_asin"): "The Amazon listing the slot check loads. Empty = your first Produce item.",
+    ("amazon", "sns_carry_days"): "An Amazon list export has no Subscribe & Save price: use the S&S discount from a "
+                                  "product-page read at most this many days old (0 = never).",
 }
 
 PRESELECT_CHOICES = [("strong_buy", "Strong Buy"), ("buy", "Buy"), ("neutral", "Neutral")]

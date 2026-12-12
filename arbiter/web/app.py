@@ -21,7 +21,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from arbiter import carts as cartstep
 from arbiter.attach import (
-    ATTACHED, COPIED, FAILED, IGNORED, AttachError, attach_walmart, copy_walmart, export_events, is_waiting,
+    AttachError, attach_export, copy_walmart, export_events, waiting_for,
     walmart_sources,
 )
 from arbiter import items as catalog
@@ -164,28 +164,37 @@ def create_app(
                     wait=walmart_wait(s, r, settings) if r is not None else None)
 
     def walmart_wait(s: Session, run: Run, settings) -> dict:
-        """The waiting-for-Walmart banner and the run's Walmart export notes."""
+        """The waiting-for-an-export banner (either store) and the run's export notes."""
         notes: list[tuple[str, str]] = []
         for e in export_events(data_dir, run.id):
-            if e["event"] == ATTACHED:
+            store = e["store"].title()
+            if e["kind"] == "attached":
                 try:  # log times are UTC; `when` shows naive UTC in local time
                     at = when(datetime.fromisoformat(e["ts"]).replace(tzinfo=None))
                 except (KeyError, ValueError):
                     at = "–"
-                notes.append(("", f"Walmart prices from your export {e.get('file')}, added {at}."))
-            elif e["event"] == COPIED:
+                notes.append(("", f"{store} prices from your export {e.get('file')}, "
+                                  + (f"which started this run {at}." if e.get("started_run") else f"added {at}.")))
+            elif e["kind"] == "copied":
                 notes.append(("", f"Walmart prices copied from run {e.get('from_run')} "
                                   f"({e.get('copied')} listings), not read again."))
-            elif e["event"] == IGNORED:
-                notes.append(("warn", f"A later Walmart export ({e.get('file')}) was not used: only the first export "
-                                      "for a run is added. “Upload Walmart List and Run” starts a fresh run with it."))
-            elif e["event"] == FAILED:
-                notes.append(("bad", f"The Walmart export {e.get('file')} could not be used: {e.get('error')}"))
+            elif e["kind"] == "ignored":
+                notes.append(("warn", f"A later {store} export ({e.get('file')}) was not used: only the first export "
+                                      "for a run is added."
+                                      + (" “Upload Walmart List and Run” starts a fresh run with it."
+                                         if e["store"] == "walmart" else "")))
+            elif e["kind"] == "failed":
+                notes.append(("bad", f"The {store} export {e.get('file')} could not be used: {e.get('error')}"))
+        need = waiting_for(s, run)
         started = local(run.started_at)
-        waiting = is_waiting(s, run) and started is not None and started.date() == date.today()
-        missing = is_waiting(s, run)
-        sources = [dict(id=r.id, when=when(r.started_at), n=n) for r, n in walmart_sources(s, run)] if missing else []
-        return dict(run_id=run.id, waiting=waiting, notes=notes, watching=watcher is not None,
+        waiting = need is not None and started is not None and started.date() == date.today()
+        missing = need is not None
+        sources = ([dict(id=r.id, when=when(r.started_at), n=n) for r, n in walmart_sources(s, run)]
+                   if need == "walmart" else [])
+        have = next((x for x in ("amazon", "walmart") if x != need), None)
+        list_url = getattr(getattr(settings, need), "list_url", None) if need else None
+        return dict(run_id=run.id, waiting=waiting, notes=notes, watching=watcher is not None, store=need,
+                    have=have, list_url=list_url,
                     missing=missing, sources=sources, retry_wait=retry_wait_minutes(run.id),
                     folder=(watcher.folder if watcher and watcher.folder else export_folder(settings)),
                     problem=watcher.problem if watcher else None)
@@ -227,15 +236,17 @@ def create_app(
             return _walmart_added(request, 400, f"Not copied: {e}.")
         return _walmart_added(request, 200)
 
-    @app.post("/runs/{run_id}/walmart/upload", response_class=HTMLResponse)
-    async def runs_walmart_upload(request: Request, run_id: int, file: UploadFile = File(...),
-                                  s: Session = Depends(db)):
-        """Add a Walmart List export file to this run (no new run, no browser)."""
+    @app.post("/runs/{run_id}/{store}/upload", response_class=HTMLResponse)
+    async def runs_export_upload(request: Request, run_id: int, store: str, file: UploadFile = File(...),
+                                 s: Session = Depends(db)):
+        """Add a Walmart or Amazon List export file to this run (no new run, no browser)."""
+        if store not in ("walmart", "amazon"):
+            raise HTTPException(404, f"No store {store}")
         if s.get(Run, run_id) is None:
             raise HTTPException(404, f"No run {run_id}")
         data = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
-            return _walmart_added(request, 400, "That file is too big to be a Walmart List export.")
+            return _walmart_added(request, 400, f"That file is too big to be a {store.title()} List export.")
         try:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
@@ -243,8 +254,8 @@ def create_app(
         if current_run(s) is not None:
             return _walmart_added(request, 409, "A run is in progress; try again when it finishes.")
         try:
-            attach_walmart(s, load_settings(config_path), run_id, text,
-                           Path(file.filename or "walmart-list.tsv").name, data_dir)
+            attach_export(s, load_settings(config_path), run_id, store, text,
+                          Path(file.filename or f"{store}-list.tsv").name, data_dir)
         except AttachError as e:
             s.rollback()
             return _walmart_added(request, 400, f"Not added: {e}.")
@@ -482,6 +493,17 @@ def create_app(
     @app.get("/savings", response_class=HTMLResponse)
     def savings_page(request: Request, s: Session = Depends(db)):
         return page(request, "savings.html", history=savings_history(s, load_settings(config_path)))
+
+    # ---- Amazon delivery slots ------------------------------------------------------
+
+    @app.get("/slots", response_class=HTMLResponse)
+    def slots_page(request: Request, s: Session = Depends(db)):
+        from arbiter.slots import by_day, by_hour, timeline
+
+        window = 14
+        checks = timeline(s, days=window)
+        return page(request, "slots.html", days=by_day(checks), hours=by_hour(checks), window=window,
+                    settings=load_settings(config_path))
 
     # ---- Settings -----------------------------------------------------------------
 

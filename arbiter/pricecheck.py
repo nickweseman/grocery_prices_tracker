@@ -231,6 +231,40 @@ def check_store(
     return res
 
 
+LIST_NAMES = {"walmart": "the Walmart list: add it to the list on walmart.com",
+              "amazon": "the Amazon list: add it to the Arbiter list on amazon.com"}
+SNS_NOTE = "S&S estimated"  # starts the note on an S&S price carried from an earlier product-page read
+
+
+def carry_sns(session: Session, run_id: int, days: int, now=None) -> int:
+    """Amazon list exports have no Subscribe & Save price. For each available Amazon listing in the
+    run without one, take the S&S discount (a share of the list price) from the listing's latest
+    product-page read within `days` and apply it to today's list price. Returns how many were set."""
+    from datetime import timedelta
+
+    now = now or utcnow()
+    n = 0
+    rows = session.scalars(select(Observation).where(
+        Observation.run_id == run_id, Observation.store == "amazon", Observation.available.is_(True),
+        Observation.sns_price.is_(None), Observation.list_price.is_not(None)))
+    for obs in rows:
+        src = session.scalars(select(Observation).where(
+            Observation.option_id == obs.option_id, Observation.run_id != run_id,
+            Observation.sns_price.is_not(None), Observation.list_price.is_not(None),
+            Observation.scraped_at >= now - timedelta(days=days),
+            (Observation.parse_warnings.is_(None)) | (Observation.parse_warnings.not_like(f'%"{SNS_NOTE}%')))
+            .order_by(Observation.scraped_at.desc(), Observation.id.desc()).limit(1)).first()
+        if src is None or not src.list_price or src.sns_price >= src.list_price:
+            continue
+        rate = 1 - src.sns_price / src.list_price
+        obs.sns_price = (obs.list_price * (1 - rate)).quantize(Decimal("0.01"))
+        warnings = json.loads(obs.parse_warnings) if obs.parse_warnings else []
+        warnings.append(f"{SNS_NOTE}: {rate * 100:.0f}% off, as on the {src.scraped_at:%Y-%m-%d} product page")
+        obs.parse_warnings = json.dumps(warnings)
+        n += 1
+    return n
+
+
 def check_store_list(
     session: Session,
     run_id: int,
@@ -239,8 +273,10 @@ def check_store_list(
     pacer: Pacer,
     log: RunLog,
     debug: DebugSaver,
+    sns_carry_days: int | None = None,
 ) -> StoreResult:
-    """Read every option from one list page (Walmart). One retry on a parse failure."""
+    """Read every option from one list (the Walmart list page, or a list file the user exported).
+    One retry on a parse failure. With `sns_carry_days`, Amazon S&S prices come from `carry_sns`."""
     store = adapter.store
     res = StoreResult(store)
 
@@ -291,24 +327,34 @@ def check_store_list(
             if offer is None:
                 missing += 1
                 res.failed += 1
-                session.add(_observation(run_id, o, None, ["not on the Walmart list: add it to the list on walmart.com"]))
+                session.add(_observation(run_id, o, None, [f"not on {LIST_NAMES[store]}"]))
                 continue
             warnings = list(offer.warnings)
             if offer.available:
-                warnings += size_warnings(o, offer.raw_size_text)
+                if store == "walmart":
+                    warnings += size_warnings(o, offer.raw_size_text)
+                elif offer.raw_size_text:
+                    # Amazon list sizes are loose labels ("Bite", "0.5 PT" for 6 oz): flag only a
+                    # size in the catalog's unit that differs.
+                    warnings += [w for w in size_warnings(o, offer.raw_size_text) if w.startswith("page size")]
                 res.read += 1
             else:
                 res.unavailable += 1
             session.add(_observation(run_id, o, offer, warnings))
             log.event("item_read", store=store, item_id=o.product_id, option_id=o.id, available=offer.available,
                       list_price=offer.list_price, walmart_cash=offer.walmart_cash,
-                      size=offer.raw_size_text, warnings=warnings)
+                      coupon=[offer.coupon_type, offer.coupon_value], size=offer.raw_size_text, warnings=warnings)
         if missing:
-            res.warnings.append(f"{missing} tracked Walmart listing(s) are not on the Walmart list")
+            res.warnings.append(f"{missing} tracked {store.title()} listing(s) are not on the {store.title()} list")
+        if store == "amazon" and sns_carry_days:
+            session.flush()
+            carried = carry_sns(session, run_id, sns_carry_days)
+            if carried:
+                log.event("sns_carried", store=store, count=carried, days=sns_carry_days)
         tracked = {o.listing_id for o in options}
         extra = sorted(set(read.offers) - tracked)
         if extra:
-            log.event("list_extra_items", store=store, walmart_item_ids=extra)
+            log.event("list_extra_items", store=store, listing_ids=extra)
     res.pages = pacer.pages
     session.commit()
     return res
@@ -360,16 +406,20 @@ def run_price_check(
     echo=None,
     walmart_list: ListRead | None = None,
     walmart_source: str | None = None,
+    amazon_list: ListRead | None = None,
+    amazon_source: str | None = None,
 ) -> RunResult:
     """Open the browser profile and check each store in turn. Caller holds the RunLock.
 
-    With `walmart_list` (read from a file the user exported), Walmart prices come from it
-    and the browser opens only for Amazon (not at all for a Walmart-only run)."""
+    With `walmart_list` / `amazon_list` (read from a file the user exported), that store's prices
+    come from it and the browser opens only for the other store (not at all when every store in
+    the run has a file)."""
     from arbiter.browser.profile import open_profile
     from arbiter.stores.amazon import AmazonAdapter
     from arbiter.stores.common import location_text
     from arbiter.stores.walmart import WalmartAdapter
     from arbiter.stores.walmart_file import FileListAdapter
+    files = {"walmart": (walmart_list, walmart_source), "amazon": (amazon_list, amazon_source)}
     from arbiter.stores.walmart_list import WalmartListAdapter
 
     options = select_options(session, item_ids)
@@ -392,12 +442,16 @@ def run_price_check(
 
     browser_stores = list(stores)
     try:
-        if walmart_list is not None and "walmart" in browser_stores:
-            # Walmart prices from the list file the user exported: no browser for Walmart.
-            browser_stores.remove("walmart")
-            log.event("store_started", store="walmart", mode="file", file=walmart_source, total=len(by_store["walmart"]))
-            r = check_store_list(session, run.id, FileListAdapter(walmart_list), by_store["walmart"], NoPacer(), log, debug)
-            log.event("store_finished", store="walmart", status=r.status, read=r.read, unavailable=r.unavailable,
+        for store in list(browser_stores):
+            read, source = files[store]
+            if read is None:
+                continue
+            # Prices from the list file the user exported: no browser for this store.
+            browser_stores.remove(store)
+            log.event("store_started", store=store, mode="file", file=source, total=len(by_store[store]))
+            r = check_store_list(session, run.id, FileListAdapter(read, store), by_store[store], NoPacer(), log, debug,
+                                 sns_carry_days=settings.amazon.sns_carry_days)
+            log.event("store_finished", store=store, status=r.status, read=r.read, unavailable=r.unavailable,
                       failed=r.failed, skipped=r.skipped, pages=0)
             results.append(r)
         with (open_profile(settings.browser, headless=headless) if browser_stores else nullcontext()) as ctx:

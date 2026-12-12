@@ -1,10 +1,12 @@
-"""Walmart export pickup (Phase 5): the web app watches the downloads folder for the bookmarklet's
-`Walmart-List-*.tsv` and adds it to today's run that is waiting for Walmart.
+"""Export pickup (Phase 5, Amazon added 2026-12-12): the web app watches the downloads folder for
+the bookmarklets' `Walmart-List-*.tsv` and `Amazon-List-*.tsv`.
 
-A file is used when it was saved after the waiting run started. While a run is in progress the
-file waits until it finishes. A later export for a run that already got one is not used; the run
-log notes it so the review page can say so. Files saved while the app was not running are picked
-up when it starts (the first check runs at once).
+An export is added to today's run that is waiting for that store (it has the other store's
+prices) when it was saved after that run started. With no such run, and no run today that already
+has that store, the export starts today's run (only exports saved today do). While a run is in
+progress the file waits until it finishes. A later export of a store for a run that already has
+it is not used; the run log notes it so the review page can say so. Files saved while the app was
+not running are picked up when it starts (the first check runs at once).
 """
 from __future__ import annotations
 
@@ -12,20 +14,21 @@ import os
 import threading
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from sqlalchemy.orm import Session
 
 from arbiter.attach import (
-    ATTACHED, FAILED, IGNORED, AttachError, attach_walmart, export_events, is_waiting, log_path, runs_started_on,
+    AttachError, attach_export, export_events, export_store, failed_event, ignored_event, is_waiting, log_path,
+    runs_started_on, start_export_run, stores_priced,
 )
 from arbiter.config import Settings, load_settings
 from arbiter.notify import Notifier, review_ready_text, review_url, toast
 from arbiter.runlog import RunLog
 
-EXPORT_GLOB = "Walmart-List-*.tsv"
+EXPORT_GLOBS = ("Walmart-List-*.tsv", "Amazon-List-*.tsv")
 POLL_SEC = 5.0
 SETTLE_SEC = 2.0  # a file still being written gets another look on the next check
 FOLDERID_DOWNLOADS = "374DE290-123F-4565-9164-39C4925E467B"
@@ -87,12 +90,12 @@ class ExportWatcher:
         settings = load_settings(self.config_path)
         self.folder = folder = export_folder(settings)
         if not folder.is_dir():
-            self.problem = f"the Walmart export folder {folder} does not exist (walmart.export_dir in config.yaml)"
+            self.problem = f"the export folder {folder} does not exist (walmart.export_dir in config.yaml)"
             return []
         self.problem = None
         now = time.time() if now is None else now
         new: list[tuple[float, Path]] = []
-        for p in folder.glob(EXPORT_GLOB):
+        for p in (p for g in EXPORT_GLOBS for p in folder.glob(g)):
             try:
                 mtime = p.stat().st_mtime
             except OSError:
@@ -112,34 +115,48 @@ class ExportWatcher:
         return [m for m in out if m]
 
     def _handle(self, s: Session, settings: Settings, path: Path, saved_at: datetime) -> str:
+        store = export_store(path.name)
+        if store is None:
+            return ""
         today = runs_started_on(s)
-        target = next((r for r in today if is_waiting(s, r)), None)
-        if target is not None and saved_at > target.started_at:
+        if any(path.name == e.get("file") for r in today for e in export_events(self.data_dir, r.id)):
+            return ""  # already used or noted (seen again after a restart)
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            text, read_error = None, f"could not read the file: {e}"
+        target = next((r for r in today if is_waiting(s, r, store) and saved_at > r.started_at), None)
+        if target is not None:
+            if text is None:
+                return self._failed(target.id, store, path, read_error)
             try:
-                text = path.read_text(encoding="utf-8-sig")
-            except (OSError, UnicodeDecodeError) as e:
-                return self._failed(target.id, path, f"could not read the file: {e}")
-            try:
-                res = attach_walmart(s, settings, target.id, text, path.name, self.data_dir)
+                res = attach_export(s, settings, target.id, store, text, path.name, self.data_dir)
             except AttachError as e:
                 s.rollback()
-                return self._failed(target.id, path, str(e))
+                return self._failed(target.id, store, path, str(e))
             if self.notify:
                 self.notify(*review_ready_text(res.strong_buys, res.buys), review_url(settings))
             return f"{path.name}: added to run {target.id}"
-        # Not for a waiting run. A later export for a run that already got its export is noted.
-        for r in today:
-            if saved_at <= r.started_at:
-                continue
-            events = export_events(self.data_dir, r.id)
-            if any(e["event"] == ATTACHED for e in events) and path.name not in {e.get("file") for e in events}:
-                RunLog(log_path(self.data_dir, r.id)).event(IGNORED, file=path.name)
-                return f"{path.name}: not used, run {r.id} already has its Walmart export"
-            break
-        return ""
+        # A later export of a store for a run that already has that store's prices is noted.
+        has = next((r for r in today if saved_at > r.started_at and store in stores_priced(s, r.id)), None)
+        if has is not None:
+            RunLog(log_path(self.data_dir, has.id)).event(ignored_event(store), file=path.name)
+            return f"{path.name}: not used, run {has.id} already has {store.title()} prices"
+        # Otherwise today's first export starts today's run; files older than a run of today, or
+        # left in the folder from another day, do not.
+        if datetime.fromtimestamp(path.stat().st_mtime).date() != date.today() or text is None:
+            return ""
+        if any(r.started_at >= saved_at for r in today):
+            return ""
+        try:
+            res = start_export_run(s, settings, store, text, path.name, self.data_dir)
+        except AttachError as e:
+            s.rollback()
+            return f"{path.name}: not used: {e}"
+        return f"{path.name}: started run {res.run_id}"
 
-    def _failed(self, run_id: int, path: Path, error: str) -> str:
-        RunLog(log_path(self.data_dir, run_id)).event(FAILED, file=path.name, error=error[:300])
+    def _failed(self, run_id: int, store: str, path: Path, error: str) -> str:
+        RunLog(log_path(self.data_dir, run_id)).event(failed_event(store), file=path.name, error=error[:300])
         return f"{path.name}: not used: {error}"
 
     # ---- background thread -------------------------------------------------------
@@ -150,7 +167,7 @@ class ExportWatcher:
                 for line in self.poll_once():
                     self._write(log, line)
             except Exception as e:  # keep watching; say why on the review page and in the log
-                self.problem = f"the Walmart export check failed: {type(e).__name__}: {e}"[:300]
+                self.problem = f"the export check failed: {type(e).__name__}: {e}"[:300]
                 self._write(log, traceback.format_exc())
             if self._stop.wait(self.interval):
                 return
@@ -166,7 +183,7 @@ class ExportWatcher:
 
     def start(self) -> None:
         if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="walmart-export-watcher", daemon=True)
+            self._thread = threading.Thread(target=self._loop, name="export-watcher", daemon=True)
             self._thread.start()
 
     def stop(self) -> None:
