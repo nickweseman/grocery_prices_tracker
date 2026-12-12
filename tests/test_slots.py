@@ -103,13 +103,14 @@ def test_check_records_open_and_fee(session, settings, produce, browser, tmp_pat
                            load_page=load_page).check.state == state
 
 
-def test_bot_check_stops_checks_for_the_day(session, settings, produce, browser, tmp_path):
+def test_bot_check_does_not_stop_later_checks(session, settings, produce, browser, tmp_path):
     captcha = "<html><body><form action='/checkpoint/validate'>I am human</form></body></html>"
     open_browser, load_page, loads = fake_browser(browser, captcha)
     assert check_slots(session, settings, SEL, tmp_path, open_browser=open_browser,
                        load_page=load_page).check.state == BLOCKED
+    open_browser, load_page, loads = fake_browser(browser, CANNOT_SHIP)
     res = check_slots(session, settings, SEL, tmp_path, open_browser=open_browser, load_page=load_page)
-    assert res.check is None and "no more checks today" in res.skipped and len(loads) == 1
+    assert res.check.state == FULL and len(loads) == 1
 
 
 def test_a_failed_page_is_recorded(session, settings, produce, browser, tmp_path):

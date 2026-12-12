@@ -7,8 +7,9 @@ still showing the price and "In Stock", says the item cannot be shipped (seen 20
 Prices read then cannot be ordered, so there is no point in a run.
 
 The timed check loads ONE tracked grocery product page at the times in `slots.times` and records
-what it says; each Amazon list export records what it shows too. A bot check stops the timed
-check for the rest of that day: it is recorded, never worked around.
+what it says; each Amazon list export records what it shows too. A bot check ends that check: it
+is recorded, never worked around, and the next timed check tries again (changed 2026-12-12: a
+check an hour after a bot check loaded normally).
 """
 from __future__ import annotations
 
@@ -70,20 +71,6 @@ def probe_option(session: Session, settings: Settings) -> Option | None:
             or session.scalars(q.order_by(Product.id, Option.id)).first())
 
 
-def local_midnight_utc(day: date | None = None) -> datetime:
-    """Midnight of a local date (default today) as naive UTC, the way times are stored."""
-    from arbiter.attach import local_day_bounds
-
-    return local_day_bounds(day or date.today())[0]
-
-
-def stopped_today(session: Session, day: date | None = None) -> SlotCheck | None:
-    """Today's timed check that hit a bot check or a sign-in page: no more checks today."""
-    return session.scalars(select(SlotCheck).where(
-        SlotCheck.source == "check", SlotCheck.state.in_((BLOCKED, SIGNED_OUT)),
-        SlotCheck.checked_at >= local_midnight_utc(day)).order_by(SlotCheck.id.desc())).first()
-
-
 @dataclass
 class CheckResult:
     check: SlotCheck | None
@@ -100,10 +87,6 @@ def check_slots(session: Session, settings: Settings, selectors: dict, data_dir:
     from arbiter.review import product_url
     from arbiter.stores.common import check_page
 
-    stopped = stopped_today(session)
-    if stopped is not None:
-        return CheckResult(None, f"the {stopped.checked_at:%H:%M} UTC check met a "
-                                 f"{STATE_LABELS[stopped.state].lower()}; no more checks today")
     option = probe_option(session, settings)
     if option is None:
         return CheckResult(None, "no Amazon listing to check")

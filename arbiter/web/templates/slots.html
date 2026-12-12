@@ -7,7 +7,7 @@
   and orders are normal; once they run out Amazon charges for delivery or says items cannot be shipped, and prices
   read then cannot be ordered. The slot check loads one Amazon product page at set times
   ({% if settings.slots.enabled %}{{ settings.slots.times|join(', ') }}{% else %}turned off{% endif %}), and each
-  Amazon list export is recorded too (marked <i>export</i>). A bot check stops the checks for the rest of that day.</p>
+  Amazon list export is recorded too (marked <i>export</i>). A bot check is recorded and the next timed check tries again.</p>
 
 {% if not days %}
   <p class="muted">No slot checks yet. They start once the “Arbiter slot check” task is installed

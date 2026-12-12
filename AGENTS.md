@@ -15,7 +15,7 @@ The spec is SPEC.md (tracked as `spec.md`); build one phase at a time and record
 
 ## Same-day delivery slots (built 2026-12-12; the user wants to learn the timing)
 - Amazon releases same-day grocery slots overnight (~8-10 PM) or by ~6 AM; they run out ~10 AM-2 PM, then only "$4.99 3-hour" delivery or "same-day delivery windows are currently full". Prices are only useful while slots are open.
-- `arbiter/slots.py`, table `slot_checks` (migration 0007, applied), task "Arbiter slot check" at `slots.times` (05:00-15:00 hourly, 20:00, 22:00; next run seen 2026-12-12 13:00) runs `arbiter slots check`: loads ONE product page, sweet potatoes B079M54HW4 (`slots.probe_asin`), classifies the delivery text (`classify_delivery`: full -> express -> fee -> next day -> open), saves the page to `data/debug/slots/YYYYMMDD/HHMM-state.html`. A bot check or sign-out stops checks for the rest of the day. States: open, open_next_day, fee, full, express (30-minute "Arrives in N minutes", not slots), unknown, blocked, signed_out, error.
+- `arbiter/slots.py`, table `slot_checks` (migration 0007, applied), task "Arbiter slot check" at `slots.times` (05:00-15:00 hourly, 20:00, 22:00; next run seen 2026-12-12 13:00) runs `arbiter slots check`: loads ONE product page, sweet potatoes B079M54HW4 (`slots.probe_asin`), classifies the delivery text (`classify_delivery`: full -> express -> fee -> next day -> open), saves the page to `data/debug/slots/YYYYMMDD/HHMM-state.html`. A bot check or sign-out is recorded and the next timed check tries again (the stop-for-the-day rule was removed 2026-12-12; a check an hour after a block loaded fine). States: open, open_next_day, fee, full, express (30-minute "Arrives in N minutes", not slots), unknown, blocked, signed_out, error.
 - Each Amazon export also records a slot state (`export_state`, source `export`) and a warning on the run if slots looked closed.
 - Toasts on state change (`toast_text`, `slots.notify`): "Free slots available", "Free slots available (next day)", "$X.XX slots only", "No slots available". The user confirmed the toast works.
 - Slots page `/slots`: by hour, by day, 14-day timeline. `arbiter slots show` in the CLI.
@@ -57,7 +57,7 @@ The spec is SPEC.md (tracked as `spec.md`); build one phase at a time and record
 - Git: branch `master`, remote `origin` on GitHub.
 
 ## Open items
-- Slot timing (the user's main goal right now): after a few days, read the Slots page and `data/debug/slots/<date>/` with the user: when slots open and run out. The "open" wording on a sweet-potato page has not been seen yet (seen so far: 10:50 "cannot be shipped", 11:09 bot check): check the first early-morning saved pages and adjust `slots.classify_delivery` if needed.
+- Slot timing (the user's main goal right now): after a few days, read the Slots page and `data/debug/slots/<date>/` with the user: when slots open and run out. The "open" wording on a sweet-potato page has not been seen yet (seen so far: 10:50 and 12:10 "cannot be shipped", 11:09 bot check; the 11:08 "open" file was a strawberry page read before express detection existed): check the first early-morning saved pages and adjust `slots.classify_delivery` if needed.
 - Bot-check rate of the hourly slot checks: if they are blocked most days, propose fewer `slots.times`.
 - Phase 6 user check is still open.
 - Phase 5's original acceptance check (Amazon read by 7:30 AM) no longer applies since the read is paused; what remains to watch is the review showing both stores within a minute of the user's exports, without clicks.
