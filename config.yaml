@@ -23,7 +23,7 @@ filler:
 
 browser:
   channel: msedge
-  profile_dir: data/browser-profile
+  profile_dir: "%LOCALAPPDATA%/arbiter/browser-profile"   # outside OneDrive (Edge extension updates set off its delete prompt)
   headless: false
   page_delay_sec: [6, 15]
   burst_pause_sec: [30, 90]

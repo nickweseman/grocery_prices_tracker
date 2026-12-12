@@ -18,7 +18,7 @@ TIMEZONE = "America/Chicago"
 
 
 def profile_path(cfg: Browser) -> Path:
-    p = Path(cfg.profile_dir)
+    p = Path(os.path.expandvars(cfg.profile_dir))  # allows %LOCALAPPDATA%
     return p if p.is_absolute() else PROJECT_ROOT / p
 
 

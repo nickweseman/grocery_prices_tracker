@@ -96,7 +96,7 @@ def _range_validator(v):
 
 class Browser(_Section):
     channel: str = "msedge"
-    profile_dir: str = "data/browser-profile"
+    profile_dir: str = "%LOCALAPPDATA%/arbiter/browser-profile"
     headless: bool = False
     page_delay_sec: list[float] = [6, 15]
     burst_pause_sec: list[float] = [30, 90]

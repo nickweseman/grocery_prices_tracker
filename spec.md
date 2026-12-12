@@ -128,7 +128,7 @@ Prices are read by driving a real, headed Microsoft Edge (or Chrome) window thro
 
 **Browser setup**
 
-- Playwright `launch_persistent_context` with `channel="msedge"` and `user_data_dir=data/browser-profile`, a profile used only by this app.
+- Playwright `launch_persistent_context` with `channel="msedge"` and `user_data_dir=%LOCALAPPDATA%/arbiter/browser-profile`, a profile used only by this app. (Approved deviation 2026-12-12: moved from `data/browser-profile` out of OneDrive, because Edge deleting old built-in extension versions set off OneDrive's "Delete these items?" prompt.)
 - Edge's disk cache goes to `%LOCALAPPDATA%\arbiter\browser-cache` (`--disk-cache-dir`, on both the automated runs and `arbiter login`), outside OneDrive, so cache churn does not set off OneDrive's "Delete these items?" prompt (added 2026-12-09 at the user's request).
 - Headed by default; `--headless` flag exists but is off. Normal window size (e.g. 1400×900), real locale `en-US`, timezone `America/Chicago`.
 - No stealth plugins, spoofed user agents or fingerprint tricks: the profile is a genuine, long-lived, signed-in browser, which is the main defense.
@@ -431,7 +431,7 @@ filler:
 
 browser:
   channel: msedge
-  profile_dir: data/browser-profile
+  profile_dir: "%LOCALAPPDATA%/arbiter/browser-profile"
   headless: false
   page_delay_sec: [6, 15]
   burst_pause_sec: [30, 90]
@@ -523,7 +523,7 @@ catalog/items.csv   # committed export of the item catalog (one row per option f
 catalog/product-groups.csv  # the user-approved grouping the Phase 3.5 migration applies
 catalog/Walmart-List-*.tsv  # Walmart List exports kept by the user
 bookmarklet/        # the user's Walmart List export bookmarklet (readable source, minified, README)
-data/               # arbiter.db, browser-profile, logs, debug, backups (git-ignored)
+data/               # arbiter.db, logs, debug, backups (git-ignored); browser profile is in %LOCALAPPDATA%/arbiter
 ```
 
 Target Python 3.12. Set up with `python -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements.txt`. uv is not used.

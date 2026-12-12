@@ -18,7 +18,7 @@ python -m venv .venv
 .venv\Scripts\arbiter schedule install
 ```
 
-- `arbiter login` opens the app's own Edge profile (`data/browser-profile`) in a normal window.
+- `arbiter login` opens the app's own Edge profile (`%LOCALAPPDATA%/arbiter/browser-profile`) in a normal window.
   Sign in to Amazon and Walmart there, set the delivery address, then close the window. Do this
   again whenever the app says a store is signed out.
 - `arbiter schedule install` adds two Windows scheduled tasks: "Arbiter price check" (Amazon, daily
@@ -70,7 +70,7 @@ to trigger the stores' bot checks.
 - `config.yaml`: settings (also editable on the Settings page). `selectors.yaml`: page selectors.
 - `data/` (not in git): `arbiter.db` (catalog and every price), `backups/` (a copy before each
   run, newest 30 kept), `logs/`, `debug/` (pages saved when a read fails; these show your name
-  and address, so never share them), `uploads/` (Walmart exports used), `browser-profile/`.
+  and address, so never share them), `uploads/` (Walmart exports used).
 - `catalog/items.csv`: a committed copy of the catalog. Refresh it with
   `arbiter items export catalog/items.csv`.
 
