@@ -162,9 +162,10 @@ class Slots(_Section):
     notify: bool = True
     times: list[Annotated[str, Field(pattern=TIME_OF_DAY)]] = [
         "05:00", "06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00",
-        "20:00", "22:00",
+        "20:00", "22:00", "23:00", "00:00", "01:00",
     ]
-    # The listing checked. None: the first active Amazon listing in Produce (fresh grocery).
+    # Pin one listing to check every time; null = round-robin active Amazon grocery listings
+    # (Produce, Dairy, Deli, Frozen), skipping any that returned 30-minute delivery.
     probe_asin: str | None = Field(None, pattern=r"^[A-Z0-9]{10}$")
 
 

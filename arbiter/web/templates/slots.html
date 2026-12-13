@@ -5,7 +5,9 @@
 <h1>Amazon delivery slots</h1>
 <p class="muted">Amazon releases same-day grocery delivery slots overnight or early morning. While they last, prices
   and orders are normal; once they run out Amazon charges for delivery or says items cannot be shipped, and prices
-  read then cannot be ordered. The slot check loads one Amazon product page at set times
+  read then cannot be ordered. The slot check loads one Amazon grocery product page
+  ({% if settings.slots.probe_asin %}pinned to <code>{{ settings.slots.probe_asin }}</code>{% else %}rotating through
+  tracked Produce, Dairy, Deli and Frozen items{% endif %}) at set times
   ({% if settings.slots.enabled %}{{ settings.slots.times|join(', ') }}{% else %}turned off{% endif %}), and each
   Amazon list export is recorded too (marked <i>export</i>). A bot check is recorded and the next timed check tries again.</p>
 
@@ -33,7 +35,7 @@
   <tbody>
   {% for day, marks in days %}
     <tr><td style="white-space:nowrap">{{ day.strftime('%a %b %d') }}</td>
-      <td>{% for m in marks %}<span class="badge {{ m.badge }}" title="{{ m.detail or '' }}">{{ m.at.strftime('%H:%M') }} {{ m.label }}{% if m.source == 'export' %} · export{% endif %}</span> {% endfor %}</td></tr>
+      <td>{% for m in marks %}<span class="badge {{ m.badge }}" title="{{ m.tooltip }}">{{ m.at.strftime('%H:%M') }} {{ m.label }}{% if m.source == 'export' %} · export{% endif %}</span> {% endfor %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

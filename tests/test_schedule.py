@@ -215,7 +215,7 @@ def test_slot_check_task(tmp_path):
     assert slots.name == "Arbiter slot check"
     x = ET.fromstring(slots.xml.split("\n", 1)[1])
     starts = [e.text for e in x.findall("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS)]
-    assert starts[0] == "2026-12-08T05:00:00" and starts[-1] == "2026-12-08T22:00:00" and len(starts) == 13
+    assert starts[0] == "2026-12-08T00:00:00" and starts[-1] == "2026-12-08T23:00:00" and len(starts) == 16
     assert x.find("t:Actions/t:Exec/t:Arguments", NS).text == "-m arbiter.cli slots check"
     assert x.find("t:Settings/t:Enabled", NS).text == "true"
     off = scheduler.install_plan(Settings.model_validate({"slots": {"enabled": False}}), user="u",

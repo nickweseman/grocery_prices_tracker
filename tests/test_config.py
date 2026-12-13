@@ -7,11 +7,10 @@ from arbiter.config import DEFAULT_CONFIG_PATH, Settings, load_settings
 
 
 def test_project_config_matches_defaults():
-    # config.yaml holds the spec's defaults plus the user's list URLs and slot-check item
+    # config.yaml holds the spec's defaults plus the user's list URLs
     s = load_settings(DEFAULT_CONFIG_PATH)
     d = Settings()
-    assert s.model_copy(update={"walmart": d.walmart, "amazon": d.amazon, "slots": d.slots}) == d
-    assert s.slots.model_copy(update={"probe_asin": None}) == d.slots  # the user's slot-check item
+    assert s.model_copy(update={"walmart": d.walmart, "amazon": d.amazon}) == d
     assert s.walmart.list_url.startswith("https://www.walmart.com/lists/")
     assert s.amazon.list_url.startswith("https://www.amazon.com/hz/wishlist/ls/")
     assert s.amazon.model_copy(update={"list_url": None}) == d.amazon

@@ -502,7 +502,11 @@ def create_app(
 
         window = 14
         checks = timeline(s, days=window)
-        return page(request, "slots.html", days=by_day(checks), hours=by_hour(checks), window=window,
+        names = dict(s.execute(
+            select(Option.listing_id, Product.name).join(Product, Product.id == Option.product_id)
+            .where(Option.store == "amazon")
+        ).all())
+        return page(request, "slots.html", days=by_day(checks, names), hours=by_hour(checks), window=window,
                     settings=load_settings(config_path))
 
     # ---- Settings -----------------------------------------------------------------

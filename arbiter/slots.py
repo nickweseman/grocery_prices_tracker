@@ -58,17 +58,46 @@ def classify_delivery(text: str | None, undeliverable: list[str]) -> str:
     return OPEN
 
 
-def probe_option(session: Session, settings: Settings) -> Option | None:
-    """The listing the timed check loads: `slots.probe_asin`, else the first active Amazon
-    listing in Produce (fresh grocery is what same-day slots are for), else any Amazon listing."""
+# Perishable grocery categories that ship only through same-day grocery slots (leaving out Pantry,
+# Beverages and Bakery, where items can ship by regular Prime even when grocery slots are full).
+GROCERY_CATEGORIES = ("Produce", "Dairy", "Deli", "Frozen")
+
+
+def probe_candidates(session: Session) -> list[Option]:
+    """Active Amazon listings eligible for the round-robin slot check: perishable grocery
+    categories (`GROCERY_CATEGORIES`), or all active Amazon listings if the catalog has none."""
     q = (select(Option).join(Product, Product.id == Option.product_id)
-         .where(Option.store == "amazon", Option.active.is_(True), Product.active.is_(True)))
+         .where(Option.store == "amazon", Option.active.is_(True), Product.active.is_(True))
+         .order_by(Product.id, Option.id))
+    grocery = list(session.scalars(q.where(Product.category.in_(GROCERY_CATEGORIES))))
+    return grocery or list(session.scalars(q))
+
+
+def probe_option(session: Session, settings: Settings) -> Option | None:
+    """The listing the timed check loads: `slots.probe_asin` if pinned, else round-robin through
+    active Amazon grocery listings (`GROCERY_CATEGORIES`), skipping any that have returned
+    30-minute delivery (`EXPRESS`) unless every candidate has."""
     if settings.slots.probe_asin:
         return session.scalars(select(Option).where(Option.store == "amazon",
                                                     Option.listing_id == settings.slots.probe_asin)).first()
-    return (session.scalars(q.where(Product.category == "Produce", Option.role == "preferred")
-                            .order_by(Product.id, Option.id)).first()
-            or session.scalars(q.order_by(Product.id, Option.id)).first())
+    candidates = probe_candidates(session)
+    if not candidates:
+        return None
+    asins = [o.listing_id for o in candidates]
+    last_asin = session.scalars(
+        select(SlotCheck.asin)
+        .where(SlotCheck.source == "check", SlotCheck.asin.in_(asins))
+        .order_by(SlotCheck.id.desc())
+        .limit(1)
+    ).first()
+    start = (asins.index(last_asin) + 1) % len(candidates) if last_asin is not None else 0
+    ordered = candidates[start:] + candidates[:start]
+    express_asins = set(session.scalars(
+        select(SlotCheck.asin)
+        .where(SlotCheck.source == "check", SlotCheck.state == EXPRESS, SlotCheck.asin.is_not(None))
+        .distinct()
+    ))
+    return next((o for o in ordered if o.listing_id not in express_asins), ordered[0])
 
 
 @dataclass
@@ -106,20 +135,21 @@ def check_slots(session: Session, settings: Settings, selectors: dict, data_dir:
             state, detail = SIGNED_OUT, str(e)
         except Exception as e:  # a failed check is recorded; the next one tries again
             state, detail = ERROR, f"{type(e).__name__}: {e}"
-        _save_page(page, data_dir, state)
+        _save_page(page, data_dir, state, option.listing_id)
     check = SlotCheck(source="check", state=state, asin=option.listing_id, detail=(detail or "")[:500] or None)
     session.add(check)
     session.commit()
     return CheckResult(check)
 
 
-def _save_page(page, data_dir: Path, state: str) -> None:
+def _save_page(page, data_dir: Path, state: str, asin: str | None = None) -> None:
     """The page as seen, for checking the classification: data/debug/slots/<date>/ (kept 14 days)."""
     try:
         now = datetime.now()
         folder = Path(data_dir) / "debug" / "slots" / f"{now:%Y%m%d}"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{now:%H%M}-{state}.html").write_text(page.content(), encoding="utf-8")
+        name = f"{now:%H%M}-{asin}-{state}.html" if asin else f"{now:%H%M}-{state}.html"
+        (folder / name).write_text(page.content(), encoding="utf-8")
     except Exception:
         pass
 
@@ -166,6 +196,8 @@ class Mark:
     state: str
     source: str
     detail: str | None
+    asin: str | None = None
+    item_name: str | None = None
 
     @property
     def label(self) -> str:
@@ -175,15 +207,25 @@ class Mark:
     def badge(self) -> str:
         return STATE_BADGE.get(self.state, "b-neutral")
 
+    @property
+    def tooltip(self) -> str:
+        who = f"{self.item_name} ({self.asin})" if self.item_name and self.asin else (self.asin or "")
+        if who and self.detail:
+            return f"{who}: {self.detail}"
+        return who or self.detail or ""
 
-def by_day(checks: list[SlotCheck]) -> list[tuple[date, list[Mark]]]:
+
+def by_day(checks: list[SlotCheck], names: dict[str, str] | None = None) -> list[tuple[date, list[Mark]]]:
     """The checks grouped by local date, newest day first, each day in time order."""
     from arbiter.review import local
 
+    lookup = names or {}
     days: dict[date, list[Mark]] = {}
     for c in checks:
         t = local(c.checked_at)
-        days.setdefault(t.date(), []).append(Mark(t, c.state, c.source, c.detail))
+        days.setdefault(t.date(), []).append(
+            Mark(t, c.state, c.source, c.detail, c.asin, lookup.get(c.asin) if c.asin else None)
+        )
     return sorted(days.items(), reverse=True)
 
 

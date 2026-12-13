@@ -885,7 +885,8 @@ def slots_show(days: int = typer.Option(7, "--days"), db: Path = DbOpt):
     by_day: dict = {}
     for c in rows:
         t = local(c.checked_at)
-        by_day.setdefault(t.date(), []).append(f"{t:%H:%M} {c.state}{'*' if c.source == 'export' else ''}")
+        suffix = "*" if c.source == "export" else (f" ({c.asin})" if c.asin else "")
+        by_day.setdefault(t.date(), []).append(f"{t:%H:%M} {c.state}{suffix}")
     for day, marks in by_day.items():
         typer.echo(f"{day:%a %m-%d}: " + ", ".join(marks))
     typer.echo("(* from a list export)")

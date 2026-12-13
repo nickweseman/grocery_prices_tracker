@@ -62,7 +62,6 @@ amazon:
   sns_carry_days: 30
 
 slots:
-  # The listing the timed slot check loads: sweet potatoes ship only through same-day grocery
-  # slots (2026-12-12 10:50 "cannot be shipped"), unlike strawberries, which also come by
-  # 30-minute delivery ("Arrives in 18 minutes") all day.
-  probe_asin: B079M54HW4
+  # Pin one Amazon listing to check every time, or null to round-robin through active grocery
+  # listings (Produce, Dairy, Deli, Frozen), skipping any that return 30-minute delivery.
+  probe_asin: null

@@ -40,10 +40,71 @@ def produce(session):
     return potatoes, other
 
 
-def test_probe_option(session, settings, produce):
-    assert probe_option(session, settings).listing_id == "B00POTATO1"
+def test_probe_option_round_robin_and_pin(session, settings, produce):
+    milk = add_pair(session, name="Milk", amazon_asin="B00MILK001", walmart_item_id="10", category="Dairy")
+    turkey = add_pair(session, name="Turkey", amazon_asin="B00TURKEY1", walmart_item_id="11", category="Deli")
+    berries = add_pair(session, name="Frozen Berries", amazon_asin="B00FROZEN1", walmart_item_id="12", category="Frozen")
+    add_pair(session, name="Soda", amazon_asin="B00SODA001", walmart_item_id="13", category="Beverages")
+    add_pair(session, name="Bread", amazon_asin="B00BREAD01", walmart_item_id="14", category="Bakery")
+    inactive = add_pair(session, name="Inactive Apples", amazon_asin="B00APPLES1", walmart_item_id="15",
+                        category="Produce")
+    inactive.active = False
+    session.commit()
+
+    # Round-robins through active Produce, Dairy, Deli and Frozen listings (skipping Pantry, Beverages, Bakery, inactive)
+    expected = ["B00POTATO1", "B00MILK001", "B00TURKEY1", "B00FROZEN1"]
+    seen = []
+    for _ in range(len(expected) + 2):
+        opt = probe_option(session, settings)
+        seen.append(opt.listing_id)
+        session.add(SlotCheck(source="check", state=OPEN, asin=opt.listing_id))
+        session.commit()
+    assert seen == expected + expected[:2]
+
+    # A bot check or error still advances to the next item; exports do not disturb the rotation
+    session.add(SlotCheck(source="check", state=BLOCKED, asin="B00TURKEY1"))
+    session.add(SlotCheck(source="export", state=OPEN))
+    session.commit()
+    assert probe_option(session, settings).listing_id == "B00FROZEN1"
+
+    # Pinning probe_asin overrides round-robin
     s2 = settings.model_copy(update={"slots": settings.slots.model_copy(update={"probe_asin": "B00CRACKER"})})
     assert probe_option(session, s2).listing_id == "B00CRACKER"
+
+
+def test_probe_option_skips_express_items(session, settings):
+    add_pair(session, name="Strawberries", amazon_asin="B00STRAWB1", walmart_item_id="20", category="Produce")
+    add_pair(session, name="Sweet Potatoes", amazon_asin="B00POTATO1", walmart_item_id="21", category="Produce")
+    add_pair(session, name="Carrots", amazon_asin="B00CARROT1", walmart_item_id="22", category="Produce")
+
+    # First check hits Strawberries; it turns out to be 30-minute express delivery
+    assert probe_option(session, settings).listing_id == "B00STRAWB1"
+    session.add(SlotCheck(source="check", state=EXPRESS, asin="B00STRAWB1"))
+    session.commit()
+
+    # Next checks advance to Sweet Potatoes, then Carrots, then skip Strawberries back to Sweet Potatoes
+    seq = []
+    for _ in range(4):
+        opt = probe_option(session, settings)
+        seq.append(opt.listing_id)
+        session.add(SlotCheck(source="check", state=OPEN, asin=opt.listing_id))
+        session.commit()
+    assert seq == ["B00POTATO1", "B00CARROT1", "B00POTATO1", "B00CARROT1"]
+
+    # If every candidate has returned EXPRESS, still round-robin rather than returning None
+    for asin in ("B00POTATO1", "B00CARROT1"):
+        session.add(SlotCheck(source="check", state=EXPRESS, asin=asin))
+    session.commit()
+    assert probe_option(session, settings).listing_id == "B00STRAWB1"
+
+
+def test_probe_option_falls_back_when_no_grocery_categories(session, settings):
+    add_pair(session, name="Crackers", amazon_asin="B00CRACKER", walmart_item_id="30", category="Pantry")
+    add_pair(session, name="Soda", amazon_asin="B00SODA001", walmart_item_id="31", category="Beverages")
+    assert probe_option(session, settings).listing_id == "B00CRACKER"
+    session.add(SlotCheck(source="check", state=OPEN, asin="B00CRACKER"))
+    session.commit()
+    assert probe_option(session, settings).listing_id == "B00SODA001"
 
 
 # ---- the one-page check ----------------------------------------------------------------
@@ -89,7 +150,7 @@ def test_check_records_full(session, settings, produce, browser, tmp_path):
     c = res.check
     assert c.state == FULL and c.source == "check" and c.asin == "B00POTATO1" and "cannot be shipped" in c.detail
     assert loads == ["https://www.amazon.com/dp/B00POTATO1"] or loads[0].endswith("B00POTATO1")
-    saved = list((tmp_path / "debug" / "slots").rglob("*-full.html"))
+    saved = list((tmp_path / "debug" / "slots").rglob("*-B00POTATO1-full.html"))
     assert len(saved) == 1
 
 
@@ -104,13 +165,14 @@ def test_check_records_open_and_fee(session, settings, produce, browser, tmp_pat
 
 
 def test_bot_check_does_not_stop_later_checks(session, settings, produce, browser, tmp_path):
+    add_pair(session, name="Milk", amazon_asin="B00MILK001", walmart_item_id="10", category="Dairy")
     captcha = "<html><body><form action='/checkpoint/validate'>I am human</form></body></html>"
     open_browser, load_page, loads = fake_browser(browser, captcha)
-    assert check_slots(session, settings, SEL, tmp_path, open_browser=open_browser,
-                       load_page=load_page).check.state == BLOCKED
+    first = check_slots(session, settings, SEL, tmp_path, open_browser=open_browser, load_page=load_page).check
+    assert first.state == BLOCKED and first.asin == "B00POTATO1"
     open_browser, load_page, loads = fake_browser(browser, CANNOT_SHIP)
     res = check_slots(session, settings, SEL, tmp_path, open_browser=open_browser, load_page=load_page)
-    assert res.check.state == FULL and len(loads) == 1
+    assert res.check.state == FULL and res.check.asin == "B00MILK001" and len(loads) == 1
 
 
 def test_a_failed_page_is_recorded(session, settings, produce, browser, tmp_path):
@@ -163,7 +225,7 @@ def test_by_day_and_by_hour(session):
     assert sum(c[OPEN] for c in hours.values()) == 3 and sum(c[FULL] for c in hours.values()) == 1
 
 
-def test_slots_page(db_path, tmp_path, session):
+def test_slots_page(db_path, tmp_path, session, produce):
     from fastapi.testclient import TestClient
 
     from arbiter.web.app import create_app
@@ -173,6 +235,7 @@ def test_slots_page(db_path, tmp_path, session):
     app = create_app(db_path, tmp_path / "none.yaml", tmp_path, launcher=lambda *a, **k: None, selectors=SEL)
     html = TestClient(app, base_url="http://127.0.0.1:8765").get("/slots").text
     assert "Amazon delivery slots" in html and "Full" in html and 'href="/slots"' in html
+    assert "Sweet Potatoes (B00POTATO1): cannot be shipped" in html
 
 
 def test_toasts_only_when_the_slots_change(session):

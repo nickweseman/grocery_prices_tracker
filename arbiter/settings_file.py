@@ -71,7 +71,7 @@ HELP: dict[tuple[str, str], str] = {
     ("slots", "enabled"): "Check Amazon same-day grocery delivery slots at the times below (one product page each).",
     ("slots", "notify"): "Show a Windows toast when the slots change: free, free next day, paid only, or none.",
     ("slots", "times"): "Times of the slot check (24-hour HH:MM). Takes effect after `arbiter schedule install`.",
-    ("slots", "probe_asin"): "The Amazon listing the slot check loads. Empty = your first Produce item.",
+    ("slots", "probe_asin"): "Pin the slot check to one Amazon ASIN. Empty = round-robin through grocery items (Produce, Dairy, Deli, Frozen).",
     ("amazon", "sns_carry_days"): "An Amazon list export has no Subscribe & Save price: use the S&S discount from a "
                                   "product-page read at most this many days old (0 = never).",
 }
