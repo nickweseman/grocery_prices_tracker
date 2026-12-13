@@ -154,6 +154,8 @@ def parse_amazon_list_file(text: str, filename: str | None = None, today: date |
         offer, fee = _offer(row)
         read.offers[asin] = offer
         read.names[asin] = row.get("name", "")
+        if delivery := _value(row.get("delivery")):
+            read.delivery[asin] = delivery
         if fee is not None:
             fees[asin] = fee
     if not read.offers:

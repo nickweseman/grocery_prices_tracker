@@ -159,12 +159,24 @@ def export_state(read: ListRead) -> tuple[str, str]:
 
     A store-wide delivery charge is the fee tier. Grocery items showing a delivery charge of their
     own (2026-12-11: the berries fell back to a Whole Foods offer with "$9.95 delivery") mean their
-    usual offer cannot be delivered: the slots are full. Otherwise they look open, though the list
-    can still show a normal price for an item its product page says cannot be shipped."""
+    usual offer cannot be delivered: the slots are full, unless other items show a free delivery
+    window (2026-12-13 08:05: 39 items "Overnight 7 AM - 10 AM" while 5 berries still showed
+    "$9.95 delivery"): then the slots are open and only those items are charged. Otherwise they look
+    open, though the list can still show a normal price for an item its product page says cannot be
+    shipped."""
     total = len(read.offers)
     if any(w.startswith(STORE_WIDE_PREFIX) for w in read.warnings):
         return FEE, next(w for w in read.warnings if w.startswith(STORE_WIDE_PREFIX))
     charged = sum(any(w.startswith(DELIVERY_PREFIX) for w in o.warnings) for o in read.offers.values())
+    free = {asin: classify_delivery(text, []) for asin, text in read.delivery.items() if not _FEE.search(text)}
+    free = {asin: s for asin, s in free.items() if s in (OPEN, OPEN_NEXT)}
+    if free:
+        state = OPEN if OPEN in free.values() else OPEN_NEXT
+        example = next(read.delivery[a] for a, s in free.items() if s == state)
+        detail = f"{len(free)} of {total} items show a free delivery window ({example[:60]})"
+        if charged:
+            detail += f"; {charged} show a delivery charge of their own"
+        return state, detail
     if charged:
         return FULL, f"{charged} of {total} items show a delivery charge of their own"
     return OPEN, f"no delivery charges on {total} items"

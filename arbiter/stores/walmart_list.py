@@ -36,6 +36,8 @@ class ListRead:
     line_item_count: int | None
     names: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    # Amazon list exports only: each item's Delivery text as shown, for the slot state.
+    delivery: dict[str, str] = field(default_factory=dict)
 
 
 def _dec(v: Any) -> Decimal | None:

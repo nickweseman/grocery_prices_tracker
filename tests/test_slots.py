@@ -201,6 +201,19 @@ def test_export_state():
     assert export_state(_export(fee))[0] == FEE
 
 
+def test_export_state_free_windows_beat_a_few_charged_items():
+    # 2026-12-13 08:05: most items showed a free window, the berries still showed $9.95 delivery
+    rows = [(f"B00EXAMPL{i}", "$2.00", "Overnight 7 AM - 10 AM") for i in range(1, 5)]
+    rows += [("B00EXAMPL5", "$5.99", "$9.95 delivery Today 10 AM - 12 PM. Order within 0 hrs 55 mins"),
+             ("B00EXAMPL6", "$2.00", "—")]
+    read = _export(rows)
+    assert export_state(read) == (OPEN, "4 of 6 items show a free delivery window (Overnight 7 AM - 10 AM); "
+                                        "1 show a delivery charge of their own")
+    assert read.offers["B00EXAMPL5"].available is False  # the charged item is still not counted
+    nxt = [(f"B00EXAMPL{i}", "$2.00", "FREE delivery Tomorrow 6 AM - 8 AM") for i in range(1, 4)]
+    assert export_state(_export(nxt))[0] == OPEN_NEXT
+
+
 def test_record_export_warns_when_slots_look_gone(session):
     read = _export([("B00EXAMPL1", "$2.00", "—"), ("B00EXAMPL2", "$6.49", "$9.95 delivery Tomorrow 6 AM")])
     record_export(session, read)
