@@ -27,6 +27,9 @@ def test_classify_delivery():
     assert classify_delivery("FREE delivery Tomorrow 6 AM - 8 AM", UNDELIVERABLE) == OPEN_NEXT
     assert classify_delivery("$9.95 delivery Tomorrow 6 AM - 8 AM", UNDELIVERABLE) == FEE
     assert classify_delivery("$0.00 delivery Today", UNDELIVERABLE) == OPEN
+    # A paid 3-hour option offered after a free window (cart already over $25) is still open.
+    assert classify_delivery("FREE delivery Today 11 AM - 2 PM on qualifying orders over $25 Or $4.99 "
+                             "delivery in 3 hours Shorter shipping distance", UNDELIVERABLE) == OPEN
     assert classify_delivery(None, UNDELIVERABLE) == UNKNOWN
     # 2026-12-12 11:08, strawberries: Amazon's 30-minute delivery, which says nothing about the slots
     assert classify_delivery("Arrives in 18 minutes - FREE delivery on orders over $25", UNDELIVERABLE) == EXPRESS

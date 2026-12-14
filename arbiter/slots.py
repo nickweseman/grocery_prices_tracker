@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from arbiter.config import Settings
 from arbiter.db.models import Option, Product, SlotCheck, utcnow
+from arbiter.stores.amazon_file import delivery_charge
 from arbiter.stores.base import Blocked, SignedOut
 from arbiter.stores.page_utils import first_text
 from arbiter.stores.walmart_list import ListRead
@@ -50,8 +51,7 @@ def classify_delivery(text: str | None, undeliverable: list[str]) -> str:
         return FULL
     if _EXPRESS.search(text):
         return EXPRESS
-    m = _FEE.search(text)
-    if m and float(m.group(1)) > 0:
+    if delivery_charge(text) is not None:
         return FEE
     if "tomorrow" in t:
         return OPEN_NEXT
@@ -168,7 +168,8 @@ def export_state(read: ListRead) -> tuple[str, str]:
     if any(w.startswith(STORE_WIDE_PREFIX) for w in read.warnings):
         return FEE, next(w for w in read.warnings if w.startswith(STORE_WIDE_PREFIX))
     charged = sum(any(w.startswith(DELIVERY_PREFIX) for w in o.warnings) for o in read.offers.values())
-    free = {asin: classify_delivery(text, []) for asin, text in read.delivery.items() if not _FEE.search(text)}
+    free = {asin: classify_delivery(text, []) for asin, text in read.delivery.items()
+            if delivery_charge(text) is None}
     free = {asin: s for asin, s in free.items() if s in (OPEN, OPEN_NEXT)}
     if free:
         state = OPEN if OPEN in free.values() else OPEN_NEXT

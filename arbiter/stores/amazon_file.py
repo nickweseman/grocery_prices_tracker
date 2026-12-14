@@ -79,6 +79,26 @@ def _size(text: str) -> str | None:
     return clean(t)
 
 
+_FREE_DELIVERY = re.compile(r"\bfree delivery\b", re.I)
+
+
+def delivery_charge(text: str | None) -> Decimal | None:
+    """The delivery charge a delivery message asks for, or None when delivery is free.
+
+    A charge offered only as an alternative after a free window does not count
+    (2026-12-14: "FREE delivery Today 11 AM - 2 PM on qualifying orders over $25 Or $4.99
+    delivery in 3 hours" showed with over $25 already in the cart; the free slot was open)."""
+    if not text:
+        return None
+    m = _DELIVERY_FEE.search(text)
+    if not m or Decimal(m.group(1)) <= 0:
+        return None
+    free = _FREE_DELIVERY.search(text)
+    if free and free.start() < m.start():
+        return None
+    return Decimal(m.group(1))
+
+
 def _offer(row: dict[str, str]) -> tuple[Offer, Decimal | None]:
     """The offer and the delivery charge shown, if any (applied once the whole list is known)."""
     warnings: list[str] = []
@@ -94,11 +114,8 @@ def _offer(row: dict[str, str]) -> tuple[Offer, Decimal | None]:
     if unavailable:
         warnings.append(f"Amazon list: {availability[:80]}")
 
-    fee = None
     delivery = _value(row.get("delivery"))
-    m = _DELIVERY_FEE.search(delivery)
-    if m and Decimal(m.group(1)) > 0:
-        fee = Decimal(m.group(1))
+    fee = delivery_charge(delivery)
 
     coupon = None
     coupon_text = _value(row.get("coupon"))

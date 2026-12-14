@@ -1,6 +1,7 @@
 """Amazon prices from the user's Amazon List export (approved 2026-12-12): the file, the S&S
 carry-over, runs started by an export, and the bookmarklet itself."""
 import json
+from decimal import Decimal
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ from arbiter.attach import (
 )
 from arbiter.db.models import Observation, Run, utcnow
 from arbiter.pricecheck import SNS_NOTE, carry_sns
-from arbiter.stores.amazon_file import parse_amazon_list_file, parse_list_coupon
+from arbiter.stores.amazon_file import delivery_charge, parse_amazon_list_file, parse_list_coupon
 from arbiter.stores.base import ParseError
 from tests.conftest import D, FIXTURES, opt
 from tests.test_attach import GOOD, items, save_export, walmart_obs, watcher_env  # noqa: F401 (fixtures)
@@ -272,3 +273,12 @@ def test_amazon_export_after_a_blocked_morning_run_starts_its_own_run(session, i
     assert line.startswith(f"Amazon-List-{TODAY}_11-21-52.tsv: started run ")
     new = session.get(Run, int(line.rsplit(" ", 1)[1]))
     assert new.id != blocked.id and waiting_for(session, new) == "walmart"
+
+
+def test_delivery_charge_ignores_paid_alternative_after_free_window():
+    assert delivery_charge("$9.95 delivery Tomorrow 6 AM - 8 AM") == Decimal("9.95")
+    assert delivery_charge("FREE delivery Overnight 7 AM - 10 AM") is None
+    assert delivery_charge("$0.00 delivery Today") is None
+    assert delivery_charge(None) is None
+    assert delivery_charge("FREE delivery Today 11 AM - 2 PM on qualifying orders over $25 "
+                           "Or $4.99 delivery in 3 hours") is None
