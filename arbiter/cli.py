@@ -871,6 +871,40 @@ def slots_check(
             toast(*text, review_url(settings) + "slots")
 
 
+@app.command("export-amazon")
+def export_amazon_cmd(
+    out_dir: Optional[Path] = typer.Option(None, "--out-dir", help="Folder to save the TSV (default: Downloads / walmart.export_dir)"),
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Export the Amazon Arbiter List to a TSV file in the Downloads folder (opens Edge)."""
+    from arbiter.amazon_export import OK, SIGNED_OUT, export_amazon_list
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.stores.base import load_selectors
+
+    settings = load_settings(config)
+    if not settings.amazon.list_url:
+        _fail("amazon.list_url is not set in config.yaml")
+    try:
+        with RunLock(what="amazon list export"):
+            res = export_amazon_list(settings, load_selectors(), data_dir, out_dir=out_dir)
+    except AlreadyRunning as e:
+        typer.echo(f"Skipped: {e}")
+        return
+    if res.status == OK:
+        typer.echo(
+            f"Exported {res.item_count} item(s) to {res.path} "
+            f"(missing price: {res.missing_price}, delivery charge: {res.with_fee}, unavailable: {res.unavailable})"
+        )
+        return
+    typer.secho(f"Amazon export {res.status}: {res.detail}", fg=typer.colors.YELLOW, err=True)
+    if res.status == SIGNED_OUT:
+        from arbiter.notify import review_url, signed_out_text, toast
+
+        toast(*signed_out_text(["amazon"]), review_url(settings))
+    raise typer.Exit(2)
+
+
 @slots_app.command("show")
 def slots_show(days: int = typer.Option(7, "--days"), db: Path = DbOpt):
     """The recorded slot states, one line per day (local times)."""

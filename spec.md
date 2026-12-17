@@ -478,6 +478,8 @@ walmart:
 amazon:
   list_url: "https://www.amazon.com/hz/wishlist/ls/<list-id>"   # one list holding every tracked listing
   sns_carry_days: 30   # S&S discount from a product-page read at most this old
+  export_enabled: true # daily automated export of the Amazon List to Downloads (added 2026-12-17, task "Arbiter amazon export")
+  export_at: "07:05"   # 24-hour HH:MM; takes effect after `arbiter schedule install`
 
 slots:
   enabled: true

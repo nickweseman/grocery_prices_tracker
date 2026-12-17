@@ -60,6 +60,10 @@ amazon:
   # The list has no Subscribe & Save prices: use the S&S discount from a product-page read at
   # most this many days old.
   sns_carry_days: 30
+  # Daily automated export of the Amazon List to Downloads (24-hour HH:MM).
+  # Takes effect after `arbiter schedule install`.
+  export_enabled: true
+  export_at: "07:05"
 
 slots:
   # Pin one Amazon listing to check every time, or null to round-robin through active grocery

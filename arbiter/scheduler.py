@@ -21,7 +21,9 @@ from arbiter.config import DATA_DIR, PROJECT_ROOT, Settings
 PRICE_CHECK = "Arbiter price check"
 WEB_APP = "Arbiter web app"
 SLOT_CHECK = "Arbiter slot check"
-TASK_NAMES = (PRICE_CHECK, WEB_APP, SLOT_CHECK)
+AMAZON_EXPORT = "Arbiter amazon export"
+TASK_NAMES = (PRICE_CHECK, WEB_APP, SLOT_CHECK, AMAZON_EXPORT)
+TASK_AUTHOR = "_Nick"
 NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 
 
@@ -70,6 +72,7 @@ def task_xml(description: str, trigger: str, command: Path, arguments: str, work
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="{NS}">
   <RegistrationInfo>
+    <Author>{e(TASK_AUTHOR)}</Author>
     <Description>{e(description)}</Description>
   </RegistrationInfo>
   <Triggers>
@@ -145,6 +148,14 @@ def install_plan(settings: Settings, user: str | None = None, python: Path | Non
                      "\n".join(daily_trigger(today, t) for t in times), python, "-m arbiter.cli slots check",
                      project, user, "PT15M"),
             out_dir / "slot-check.xml"))
+    if settings.amazon.export_enabled and settings.amazon.list_url:
+        export_at = settings.amazon.export_at
+        plan.append(Task(
+            AMAZON_EXPORT, f"daily at {export_at}, runs `arbiter export-amazon` (saves Amazon List TSV to Downloads; only when you are logged on)",
+            task_xml("Grocery Price Arbiter: exports the Amazon Arbiter List to the Downloads folder each morning.",
+                     daily_trigger(today, export_at), python, "-m arbiter.cli export-amazon",
+                     project, user, "PT15M"),
+            out_dir / "amazon-export.xml"))
     return plan
 
 

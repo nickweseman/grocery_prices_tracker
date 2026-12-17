@@ -214,6 +214,7 @@ def test_slot_check_task(tmp_path):
     *_, slots = plan(tmp_path)
     assert slots.name == "Arbiter slot check"
     x = ET.fromstring(slots.xml.split("\n", 1)[1])
+    assert x.find("t:RegistrationInfo/t:Author", NS).text == "_Nick"
     starts = [e.text for e in x.findall("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS)]
     assert starts[0] == "2026-12-08T00:00:00" and starts[-1] == "2026-12-08T23:00:00" and len(starts) == 16
     assert x.find("t:Actions/t:Exec/t:Arguments", NS).text == "-m arbiter.cli slots check"
@@ -221,6 +222,27 @@ def test_slot_check_task(tmp_path):
     off = scheduler.install_plan(Settings.model_validate({"slots": {"enabled": False}}), user="u",
                                  python=Path("p"), project=Path("c"), out_dir=tmp_path)
     assert [t.name for t in off] == ["Arbiter price check", "Arbiter web app"]
+
+
+def test_amazon_export_task(tmp_path):
+    s = Settings.model_validate({
+        "amazon": {"list_url": "https://www.amazon.com/hz/wishlist/ls/34INCZ1HCAGON", "export_at": "07:05"},
+    })
+    tasks = scheduler.install_plan(s, user="PC\\someone", python=Path(r"C:\proj\.venv\Scripts\pythonw.exe"),
+                                   project=Path(r"C:\proj"), out_dir=tmp_path, today=date(2026, 12, 17))
+    exp = [t for t in tasks if t.name == "Arbiter amazon export"]
+    assert len(exp) == 1
+    x = ET.fromstring(exp[0].xml.split("\n", 1)[1])
+    assert x.find("t:RegistrationInfo/t:Author", NS).text == "_Nick"
+    assert x.find("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS).text == "2026-12-17T07:05:00"
+    assert x.find("t:Actions/t:Exec/t:Arguments", NS).text == "-m arbiter.cli export-amazon"
+    assert x.find("t:Settings/t:Enabled", NS).text == "true"
+    off = scheduler.install_plan(
+        Settings.model_validate({"amazon": {"list_url": "https://www.amazon.com/hz/wishlist/ls/34INCZ1HCAGON",
+                                            "export_enabled": False}}),
+        user="u", python=Path("p"), project=Path("c"), out_dir=tmp_path,
+    )
+    assert "Arbiter amazon export" not in [t.name for t in off]
 
 
 def test_web_app_task(tmp_path):

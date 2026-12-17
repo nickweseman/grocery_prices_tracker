@@ -74,6 +74,10 @@ HELP: dict[tuple[str, str], str] = {
     ("slots", "probe_asin"): "Pin the slot check to one Amazon ASIN. Empty = round-robin through grocery items (Produce, Dairy, Deli, Frozen).",
     ("amazon", "sns_carry_days"): "An Amazon list export has no Subscribe & Save price: use the S&S discount from a "
                                   "product-page read at most this many days old (0 = never).",
+    ("amazon", "export_enabled"): "Automatically export your Amazon List to Downloads once each morning. "
+                                  "Takes effect after `arbiter schedule install`.",
+    ("amazon", "export_at"): "Time of the daily Amazon List export (24-hour HH:MM). "
+                             "Takes effect after `arbiter schedule install`.",
 }
 
 PRESELECT_CHOICES = [("strong_buy", "Strong Buy"), ("buy", "Buy"), ("neutral", "Neutral")]

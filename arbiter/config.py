@@ -108,11 +108,14 @@ class Browser(_Section):
     )
 
 
+TIME_OF_DAY = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
 class Schedule(_Section):
     # The daily automated Amazon read. Off since 2026-12-12 (Amazon's bot check stopped it three
     # mornings running): Amazon prices come from the user's Amazon List export instead.
     amazon_read: bool = False
-    daily_at: str = Field("06:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    daily_at: str = Field("06:00", pattern=TIME_OF_DAY)
     blocked_retry_min: int = Field(20, ge=1)
 
 
@@ -144,14 +147,16 @@ class Walmart(_Section):
 
 
 class Amazon(_Section):
-    # The Amazon List holding every tracked listing (the user exports it with a bookmarklet).
+    # The Amazon List holding every tracked listing (the user exports it with a bookmarklet,
+    # or the daily scheduled export task saves it automatically).
     list_url: str | None = Field(None, pattern=r"^https://www\.amazon\.com/hz/wishlist/ls/")
     # An Amazon list export has no Subscribe & Save price: use the S&S discount from a product-page
     # read at most this many days old.
     sns_carry_days: int = Field(30, ge=0)
-
-
-TIME_OF_DAY = r"^([01]\d|2[0-3]):[0-5]\d$"
+    # Daily automated export of `amazon.list_url` to the Downloads / export folder (24-hour HH:MM).
+    # Takes effect after `arbiter schedule install`.
+    export_enabled: bool = True
+    export_at: str = Field("07:05", pattern=TIME_OF_DAY)
 
 
 class Slots(_Section):
