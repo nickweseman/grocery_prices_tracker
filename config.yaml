@@ -63,7 +63,7 @@ amazon:
   # Daily automated export of the Amazon List to Downloads (24-hour HH:MM).
   # Takes effect after `arbiter schedule install`.
   export_enabled: true
-  export_at: "07:05"
+  export_at: "07:30"
 
 slots:
   # Pin one Amazon listing to check every time, or null to round-robin through active grocery
