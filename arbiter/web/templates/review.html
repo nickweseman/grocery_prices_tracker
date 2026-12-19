@@ -33,7 +33,7 @@
       <button type="submit">Run comparison</button>
     </form>
   </details>
-  <details class="small">
+  {% if local %}<details class="small">
     <summary title="Reads prices in Edge on this computer, one Amazon product page per item: Amazon's bot check often stops it">Read in Edge</summary>
     <form hx-post="/runs/start" hx-target="#progress" hx-swap="innerHTML" class="row" style="margin-top:.3rem">
       {% if rv %}<input type="hidden" name="shown" value="{{ rv.run.id }}">{% endif %}
@@ -44,7 +44,7 @@
       </select>
       <button type="submit" class="secondary">Run now</button>
     </form>
-  </details>
+  </details>{% endif %}
 </div>
 <p class="muted small" style="margin:.2rem 0 .4rem">
   <b>Automatic:</b> save an export with the bookmarklet and it lands in {{ export_folder }}; the app picks it up
@@ -85,20 +85,20 @@
       <b>{{ store|title }} was blocked by a bot check</b> (the app never solves these). Export your
       {{ store|title }} List instead, or open the browser profile, clear the check by hand, close the window,
       then re-run {{ store|title }}.
-      <div class="row" style="margin-top:.4rem">
+      {% if local %}<div class="row" style="margin-top:.4rem">
         <button class="secondary" hx-post="/login" hx-target="#login-msg-{{ store }}">Open browser profile</button>
         <button class="secondary" hx-post="/runs/start" hx-vals='{"store": "{{ store }}", "shown": "{{ rv.run.id }}"}' hx-target="#progress">Re-run {{ store|title }}</button>
-      </div>
+      </div>{% else %}<div class="muted small">Re-running opens Edge, so it is only offered on the PC.</div>{% endif %}
       <div id="login-msg-{{ store }}"></div>
     </div>
   {% endfor %}
   {% for store in rv.signed_out %}
     <div class="note bad">
       <b>{{ store|title }} is signed out.</b> Sign in again, close the window, then re-run {{ store|title }}.
-      <div class="row" style="margin-top:.4rem">
+      {% if local %}<div class="row" style="margin-top:.4rem">
         <button class="secondary" hx-post="/login" hx-target="#login-msg-so-{{ store }}">Sign in again</button>
         <button class="secondary" hx-post="/runs/start" hx-vals='{"store": "{{ store }}", "shown": "{{ rv.run.id }}"}' hx-target="#progress">Re-run {{ store|title }}</button>
-      </div>
+      </div>{% else %}<div class="muted small">Re-running opens Edge, so it is only offered on the PC.</div>{% endif %}
       <div id="login-msg-so-{{ store }}"></div>
     </div>
   {% endfor %}

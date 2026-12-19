@@ -401,7 +401,7 @@ Headed is the default and the only tested mode for now. `--headless` (or `headle
 
 ## Web app pages
 
-The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only, answers only to `127.0.0.1`/`localhost` host names, and refuses state-changing requests from other websites. HTMX and Chart.js (4.6.3, `chart.umd.min.js`, SHA-256 `aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8`) are served from the app's own static files.
+The web app is a small FastAPI server with server-rendered Jinja2 pages, HTMX for in-page actions and Chart.js for charts; no build step and no JavaScript framework. It binds to `127.0.0.1` only, answers only to `127.0.0.1`/`localhost` host names, and refuses state-changing requests from other websites. (Approved deviation 2026-12-19: it also answers to the host names listed in the git-ignored `data/allowed_hosts.txt`, used for a Cloudflare Tunnel hostname that Cloudflare Access protects, so the review can be opened from a phone. The app itself still has no login and still binds to `127.0.0.1`; Access is the only gate. Through such a hostname the actions that open Edge on this computer (`POST /runs/start`, `POST /login`, and the Add form's fetch when it would open Edge) answer 403 "Only from this PC" and their buttons are hidden; entering an item's details by hand still works.) HTMX and Chart.js (4.6.3, `chart.umd.min.js`, SHA-256 `aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8`) are served from the app's own static files.
 
 Browser work started from the web app ("Run now", the Add form's fetch, "Open browser profile") runs as a separate `arbiter` process that takes the same run lock as the CLI, so the web app, the CLI and the scheduled task never drive the browser profile at once.
 
@@ -479,7 +479,7 @@ amazon:
   list_url: "https://www.amazon.com/hz/wishlist/ls/<list-id>"   # one list holding every tracked listing
   sns_carry_days: 30   # S&S discount from a product-page read at most this old
   export_enabled: true # daily automated export of the Amazon List to Downloads (added 2026-12-17, task "Arbiter amazon export")
-  export_at: "07:05"   # 24-hour HH:MM; takes effect after `arbiter schedule install`
+  export_at: "07:30"   # 24-hour HH:MM; takes effect after `arbiter schedule install`
 
 slots:
   enabled: true

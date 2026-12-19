@@ -552,3 +552,78 @@ def test_duration_mentions_the_retry_wait(client, s, tmp_path):
     RunLog(tmp_path / "data" / "logs" / f"run-{run.id}.jsonl").event("retry_scheduled", store="amazon", minutes=20)
     assert "includes a 20-minute wait before the Amazon retry" in flat(client.get(f"/runs/{run.id}").text)
     assert "includes a 20-minute wait before the Amazon retry" in flat(client.get(f"/?run={run.id}").text)
+
+
+# ---- Custom hostname (Cloudflare Tunnel + Access, 2026-12-19) ---------------------------
+
+REMOTE = "https://tunnel.example.test"
+
+
+@pytest.fixture
+def remote(db_path, tmp_path, launcher):
+    """The app opened through a tunnel hostname listed in data/allowed_hosts.txt."""
+    from arbiter.web.app import create_app
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "allowed_hosts.txt").write_text("# tunnel\nTunnel.Example.Test\n\n", encoding="utf-8")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("{}\n")
+    app = create_app(db_path, cfg, data, launcher=launcher, selectors=SEL)
+    return TestClient(app, base_url=REMOTE)
+
+
+def test_load_allowed_hosts(tmp_path):
+    from arbiter.web.app import load_allowed_hosts
+    assert load_allowed_hosts(tmp_path) == []
+    (tmp_path / "allowed_hosts.txt").write_text("\ufeffa.example.test  # x\n\nA.example.test\nb.example.test\n",
+                                                encoding="utf-8")
+    assert load_allowed_hosts(tmp_path) == ["a.example.test", "b.example.test"]
+
+
+def test_listed_host_is_served_and_others_still_refused(remote, db_path, tmp_path, launcher):
+    assert remote.get("/").status_code == 200
+    assert remote.get("/items").status_code == 200
+    r = remote.post("/items/1/delete", headers={"Origin": "https://attacker.example"})
+    assert r.status_code == 403
+    from arbiter.web.app import create_app
+    app = create_app(db_path, tmp_path / "config.yaml", tmp_path / "data", launcher=launcher, selectors=SEL)
+    assert TestClient(app, base_url="http://attacker.example").get("/").status_code == 400
+    assert TestClient(app, base_url=BASE).get("/").status_code == 200
+
+
+def test_same_origin_posts_work_through_listed_host(remote, s):
+    item = milk(s)
+    r = remote.post(f"/items/{item.id}/active", data={"active": "0"}, headers={"Origin": REMOTE, "Sec-Fetch-Site": "same-origin"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/items/{item.id}"
+
+
+def test_edge_actions_only_from_this_pc(remote, launcher, s):
+    hdr = {"Origin": REMOTE}
+    for path, data in (("/runs/start", {"store": "walmart"}), ("/login", {})):
+        r = remote.post(path, data=data, headers=hdr)
+        assert r.status_code == 403 and "Only from this PC" in r.text
+    r = remote.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111"}, headers=hdr)
+    assert r.status_code == 403 and "Only from this PC" in r.text
+    assert launcher.runs == [] and launcher.logins == 0 and launcher.fetches == []
+    # Entering details by hand opens no browser, so it still works remotely.
+    r = remote.post("/items/fetch", data={"amazon": "B00EXAMPL1", "walmart": "111", "manual": "1"}, headers=hdr)
+    assert r.status_code == 200 and 'name="sizes_ok"' in r.text
+
+
+def test_edge_buttons_hidden_remotely(client, remote, s, settings):
+    import json
+    item = milk(s)
+    run = make_run(s, status="partial")
+    obs(s, run, item, "amazon", available=False, parse_warnings=json.dumps(["blocked"]))
+    obs(s, run, item, "walmart", "4.50")
+    evaluate_runs(s, settings)
+    local_page, remote_page = client.get("/").text, remote.get("/").text
+    assert "Read in Edge" in local_page and "Open browser profile" in local_page
+    assert 'hx-post="/runs/start"' in local_page and 'hx-post="/login"' in local_page
+    assert "Read in Edge" not in remote_page and "Open browser profile" not in remote_page
+    assert 'hx-post="/runs/start"' not in remote_page and 'hx-post="/login"' not in remote_page
+    assert "only offered on the PC" in remote_page and "Compare two files" in remote_page
+    assert "Fetch details" in client.get("/items/new").text
+    new_remote = remote.get("/items/new").text
+    assert "Fetch details" not in new_remote and "Enter details by hand" in new_remote

@@ -44,7 +44,33 @@ from arbiter.web.jobs import Launcher
 
 HERE = Path(__file__).resolve().parent
 LOOPBACK = ("127.0.0.1", "localhost")
+# Extra host names the app answers to (e.g. a Cloudflare Tunnel hostname behind Cloudflare Access),
+# one per line. Kept in the git-ignored data folder so the name stays out of the repo.
+ALLOWED_HOSTS_FILE = "allowed_hosts.txt"
+# Actions that open Edge on this computer's desktop: refused unless the page was opened on this PC.
+LOCAL_ONLY_PATHS = ("/runs/start", "/login")
+LOCAL_ONLY_TEXT = "Only from this PC: this action opens Edge on the computer running the app."
 MAX_UPLOAD_BYTES = 2_000_000
+
+
+def load_allowed_hosts(data_dir: Path | str) -> list[str]:
+    """Host names from data/allowed_hosts.txt (blank lines and # comments skipped)."""
+    path = Path(data_dir) / ALLOWED_HOSTS_FILE
+    if not path.is_file():
+        return []
+    hosts = []
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.split("#", 1)[0].strip().lower()
+        if line and line not in hosts:
+            hosts.append(line)
+    return hosts
+
+
+def is_local(request: Request) -> bool:
+    """True when the page was opened on this computer (Host 127.0.0.1/localhost), not through a
+    tunnel hostname. Checks the Host header: a tunnel connects from 127.0.0.1 too."""
+    host = urlparse("//" + request.headers.get("host", "")).hostname or ""
+    return host in LOOPBACK
 ITEM_FIELDS = ("name", "category", "size_unit", "suggest_larger_threshold", "suggest_smaller_threshold", "notes")
 
 
@@ -108,12 +134,16 @@ def create_app(
 
     app = FastAPI(title="Grocery Price Arbiter", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     # Only answer to this computer's own names (stops DNS-rebinding pages from reaching the app).
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or list(LOOPBACK))
+    if allowed_hosts is None:
+        allowed_hosts = [*LOOPBACK, *load_allowed_hosts(data_dir)]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
         """Refuse state-changing requests sent by other websites open in the browser."""
         if request.method not in ("GET", "HEAD", "OPTIONS"):
+            if request.url.path in LOCAL_ONLY_PATHS and not is_local(request):
+                return PlainTextResponse(LOCAL_ONLY_TEXT, status_code=403)
             origin = request.headers.get("origin")
             site = request.headers.get("sec-fetch-site")
             if origin and urlparse(origin).netloc != request.headers.get("host", ""):
@@ -135,6 +165,7 @@ def create_app(
             yield s
 
     def page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+        ctx.setdefault("local", is_local(request))
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
     def get_item_or_404(s: Session, item_id: int) -> Product:
@@ -599,6 +630,8 @@ def create_app(
         values = {"amazon_listing": asin, "walmart_listing": wid, "amazon_qty": 1, "walmart_qty": 1}
         if manual or not asin:
             return page(request, "_item_confirm.html", values=values, fetched=None, errors=[])
+        if not is_local(request):
+            return PlainTextResponse(LOCAL_ONLY_TEXT + " Use \"Enter details by hand\" instead.", status_code=403)
         if launcher.busy() or current_run(s) is not None:
             return page(request, "_fetch_error.html", error="A run is using the browser right now; fetch when it finishes, "
                                                            "or enter the details by hand.", asin=asin, wid=wid)
