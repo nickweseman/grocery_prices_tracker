@@ -156,7 +156,7 @@ class Amazon(_Section):
     # Daily automated export of `amazon.list_url` to the Downloads / export folder (24-hour HH:MM).
     # Takes effect after `arbiter schedule install`.
     export_enabled: bool = True
-    export_at: str = Field("07:05", pattern=TIME_OF_DAY)
+    export_at: str = Field("07:30", pattern=TIME_OF_DAY)
 
 
 class Slots(_Section):
