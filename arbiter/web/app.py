@@ -11,7 +11,7 @@ from typing import Iterator
 from urllib.parse import urlencode, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -159,6 +159,18 @@ def create_app(
     templates.env.filters.update(money=money, cents=cents, pct=pct, when=when, num=num)
     templates.env.globals.update(UNIT_LABEL=UNIT_LABEL, CROSS_LABEL=CROSS_LABEL, HIST_LABEL=HIST_LABEL)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+
+    # Browsers and bookmark bars also ask the site root for these, without reading the page.
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(HERE / "static" / "favicon.ico", media_type="image/x-icon",
+                            headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.get("/apple-touch-icon.png", include_in_schema=False)
+    @app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+    def apple_touch_icon():
+        return FileResponse(HERE / "static" / "apple-touch-icon.png", media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"})
 
     def db() -> Iterator[Session]:
         with SessionLocal() as s:

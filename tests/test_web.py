@@ -627,3 +627,32 @@ def test_edge_buttons_hidden_remotely(client, remote, s, settings):
     assert "Fetch details" in client.get("/items/new").text
     new_remote = remote.get("/items/new").text
     assert "Fetch details" not in new_remote and "Enter details by hand" in new_remote
+
+
+# ---- Favicon (2026-12-19) ---------------------------------------------------------------
+
+def test_favicon_served_and_linked(client, remote):
+    import struct
+    for c in (client, remote):
+        ico = c.get("/favicon.ico")
+        assert ico.status_code == 200 and ico.headers["content-type"] == "image/x-icon"
+        reserved, kind, count = struct.unpack("<HHH", ico.content[:6])
+        assert (reserved, kind, count) == (0, 1, 3)
+        sizes = {ico.content[6 + 16 * i] for i in range(count)}
+        assert sizes == {16, 32, 48}
+        svg = c.get("/static/favicon.svg")
+        assert svg.status_code == 200 and svg.headers["content-type"].startswith("image/svg+xml")
+        touch = c.get("/apple-touch-icon.png")
+        assert touch.status_code == 200 and touch.content[:8] == b"\x89PNG\r\n\x1a\n"
+        html = c.get("/").text
+        assert '<link rel="icon" href="/favicon.ico"' in html
+        assert '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">' in html
+        assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' in html
+
+
+def test_favicon_refused_on_unknown_host(db_path, tmp_path, launcher):
+    from arbiter.web.app import create_app
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("{}\n")
+    app = create_app(db_path, cfg, tmp_path / "data", launcher=launcher, selectors=SEL)
+    assert TestClient(app, base_url="http://attacker.example").get("/favicon.ico").status_code == 400
