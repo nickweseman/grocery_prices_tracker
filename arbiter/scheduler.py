@@ -22,7 +22,8 @@ PRICE_CHECK = "Arbiter price check"
 WEB_APP = "Arbiter web app"
 SLOT_CHECK = "Arbiter slot check"
 AMAZON_EXPORT = "Arbiter amazon export"
-TASK_NAMES = (PRICE_CHECK, WEB_APP, SLOT_CHECK, AMAZON_EXPORT)
+WALMART_EXPORT = "Arbiter walmart export"
+TASK_NAMES = (PRICE_CHECK, WEB_APP, SLOT_CHECK, AMAZON_EXPORT, WALMART_EXPORT)
 TASK_AUTHOR = "_Nick"
 NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 
@@ -156,6 +157,14 @@ def install_plan(settings: Settings, user: str | None = None, python: Path | Non
                      daily_trigger(today, export_at), python, "-m arbiter.cli export-amazon",
                      project, user, "PT15M"),
             out_dir / "amazon-export.xml"))
+    if settings.walmart.export_enabled and settings.walmart.list_url and settings.walmart.export_times:
+        wtimes = sorted(set(settings.walmart.export_times))
+        plan.append(Task(
+            WALMART_EXPORT, f"daily at {', '.join(wtimes)}, runs `arbiter export-walmart` (one Walmart List page per slot; writes TSV once all pages are collected; only when you are logged on)",
+            task_xml("Grocery Price Arbiter: collects one Walmart List page per slot and writes Walmart-List-*.tsv to Downloads once complete.",
+                     "\n".join(daily_trigger(today, t) for t in wtimes), python, "-m arbiter.cli export-walmart",
+                     project, user, "PT15M"),
+            out_dir / "walmart-export.xml"))
     return plan
 
 

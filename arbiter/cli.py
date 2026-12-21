@@ -905,6 +905,54 @@ def export_amazon_cmd(
     raise typer.Exit(2)
 
 
+@app.command("export-walmart")
+def export_walmart_cmd(
+    out_dir: Optional[Path] = typer.Option(None, "--out-dir", help="Folder to save the TSV (default: Downloads / walmart.export_dir)"),
+    page: Optional[int] = typer.Option(None, "--page", min=1, help="Read a specific page number instead of the next missing page"),
+    reset: bool = typer.Option(False, "--reset", help="Discard today's staged pages and start from page 1"),
+    config: Path = typer.Option(DEFAULT_CONFIG_PATH, "--config"),
+    data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True),
+):
+    """Read one page of the Walmart List into today's staged export; writes the TSV once all pages are collected (opens Edge)."""
+    from arbiter.runlock import AlreadyRunning, RunLock
+    from arbiter.stores.base import load_selectors
+    from arbiter.walmart_export import ALREADY_DONE, OK, SIGNED_OUT, STAGED, export_walmart_step
+
+    settings = load_settings(config)
+    if not settings.walmart.list_url:
+        _fail("walmart.list_url is not set in config.yaml")
+    try:
+        with RunLock(what="walmart list export"):
+            res = export_walmart_step(
+                settings, load_selectors(), data_dir,
+                out_dir=out_dir, page_num=page, reset=reset,
+            )
+    except AlreadyRunning as e:
+        typer.echo(f"Skipped: {e}")
+        return
+    if res.status == ALREADY_DONE:
+        typer.echo(f"Walmart export already complete for today ({res.item_count} item(s) at {res.path}).")
+        return
+    if res.status == STAGED:
+        typer.echo(
+            f"Staged Walmart page {res.page_read}/{res.total_pages} "
+            f"({res.pages_done}/{res.total_pages} pages, {res.item_count} item(s) so far)."
+        )
+        return
+    if res.status == OK:
+        typer.echo(
+            f"Exported {res.item_count} item(s) across {res.total_pages} page(s) to {res.path} "
+            f"(missing price: {res.missing_price}, out of stock: {res.out_of_stock}, Walmart Cash: {res.walmart_cash_count})"
+        )
+        return
+    typer.secho(f"Walmart export {res.status} (page {res.page_read}): {res.detail}", fg=typer.colors.YELLOW, err=True)
+    if res.status == SIGNED_OUT:
+        from arbiter.notify import review_url, signed_out_text, toast
+
+        toast(*signed_out_text(["walmart"]), review_url(settings))
+    raise typer.Exit(2)
+
+
 @slots_app.command("show")
 def slots_show(days: int = typer.Option(7, "--days"), db: Path = DbOpt):
     """The recorded slot states, one line per day (local times)."""

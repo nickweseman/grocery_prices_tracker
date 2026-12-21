@@ -144,6 +144,13 @@ class Walmart(_Section):
     # Folder the bookmarklet's export (Walmart-List-*.tsv) lands in; the web app picks new exports
     # up from it. None: the Windows Downloads folder.
     export_dir: str | None = None
+    # Daily staged automated export of `walmart.list_url` (one page per scheduled slot, stitched
+    # into a single Walmart-List-*.tsv in Downloads once all pages are collected). Takes effect
+    # after `arbiter schedule install`.
+    export_enabled: bool = True
+    export_times: list[Annotated[str, Field(pattern=TIME_OF_DAY)]] = [
+        "04:15", "05:15", "06:15", "07:15", "08:15", "09:15",
+    ]
 
 
 class Amazon(_Section):

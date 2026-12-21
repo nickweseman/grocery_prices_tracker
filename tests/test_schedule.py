@@ -245,6 +245,36 @@ def test_amazon_export_task(tmp_path):
     assert "Arbiter amazon export" not in [t.name for t in off]
 
 
+def test_walmart_export_task(tmp_path):
+    s = Settings.model_validate({
+        "walmart": {
+            "list_url": "https://www.walmart.com/lists/WL/00000000-0000-0000-0000-000000000001",
+            "export_times": ["04:15", "05:15", "06:15", "07:15"],
+        },
+    })
+    tasks = scheduler.install_plan(s, user="PC\\someone", python=Path(r"C:\proj\.venv\Scripts\pythonw.exe"),
+                                   project=Path(r"C:\proj"), out_dir=tmp_path, today=date(2026, 12, 21))
+    exp = [t for t in tasks if t.name == "Arbiter walmart export"]
+    assert len(exp) == 1
+    x = ET.fromstring(exp[0].xml.split("\n", 1)[1])
+    assert x.find("t:RegistrationInfo/t:Author", NS).text == "_Nick"
+    starts = [e.text for e in x.findall("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS)]
+    assert starts == [
+        "2026-12-21T04:15:00",
+        "2026-12-21T05:15:00",
+        "2026-12-21T06:15:00",
+        "2026-12-21T07:15:00",
+    ]
+    assert x.find("t:Actions/t:Exec/t:Arguments", NS).text == "-m arbiter.cli export-walmart"
+    assert x.find("t:Settings/t:Enabled", NS).text == "true"
+    off = scheduler.install_plan(
+        Settings.model_validate({"walmart": {"list_url": "https://www.walmart.com/lists/WL/00000000-0000-0000-0000-000000000001",
+                                             "export_enabled": False}}),
+        user="u", python=Path("p"), project=Path("c"), out_dir=tmp_path,
+    )
+    assert "Arbiter walmart export" not in [t.name for t in off]
+
+
 def test_web_app_task(tmp_path):
     _, web, _ = plan(tmp_path)
     x = ET.fromstring(web.xml.split("\n", 1)[1])

@@ -52,6 +52,10 @@ walmart:
   # Folder the bookmarklet's export (Walmart-List-*.tsv) is saved to; the web app watches it and
   # adds a new export to that morning's run. null = the Windows Downloads folder.
   export_dir: null
+  # Daily staged automated export of the Walmart List (one page per slot, stitched into
+  # Walmart-List-*.tsv once all pages are collected). Takes effect after `arbiter schedule install`.
+  export_enabled: true
+  export_times: ["04:15", "05:15", "06:15", "07:15", "08:15", "09:15"]
 
 amazon:
   # The Amazon List ("Arbiter") holding every tracked listing; export it with the Amazon

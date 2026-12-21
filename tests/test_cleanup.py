@@ -55,3 +55,13 @@ def test_removes_old_slot_check_days(tmp_path):
     assert old_debug_folders(tmp_path, now=now) == [old]
     clean_debug(tmp_path, now=now)
     assert not old.exists() and fresh.exists() and (slots / "notes").exists()
+
+
+def test_removes_old_walmart_export_days(tmp_path):
+    now = time.time()
+    wm = tmp_path / "debug" / "walmart-export"
+    old = _folder(wm / "20261101", 20, now)
+    fresh = _folder(wm / "20261220", 1, now)
+    assert old_debug_folders(tmp_path, now=now) == [old]
+    clean_debug(tmp_path, now=now)
+    assert not old.exists() and fresh.exists()

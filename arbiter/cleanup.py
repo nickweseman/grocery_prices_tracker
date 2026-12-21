@@ -62,6 +62,7 @@ def old_debug_folders(data_dir: Path, days: int = DEBUG_KEEP_DAYS, now: float | 
         old(root, str.isdigit)
         + old(root / "slots", lambda n: n.isdigit() and len(n) == 8)
         + old(root / "amazon-export", lambda n: n.isdigit() and len(n) == 8)
+        + old(root / "walmart-export", lambda n: n.isdigit() and len(n) == 8)
     )
 
 
