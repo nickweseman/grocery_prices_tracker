@@ -926,6 +926,75 @@ def slots_show(days: int = typer.Option(7, "--days"), db: Path = DbOpt):
     typer.echo("(* from a list export)")
 
 
+mcp_app = typer.Typer(help="MCP server dual-auth and OAuth management", no_args_is_help=True)
+app.add_typer(mcp_app, name="mcp")
+
+
+@mcp_app.command("mint-token")
+def mcp_mint_token(
+    no_clipboard: bool = typer.Option(False, "--no-clipboard", help="Do not copy the token to the clipboard"),
+):
+    """Generate a new static MCP bearer token, store its scrypt hash in Windows Credential Manager, and copy the token to the clipboard."""
+    import subprocess
+
+    from arbiter.mcp_auth import DEFAULT_CREDENTIAL_TARGET, mint_static_token
+
+    token = mint_static_token(DEFAULT_CREDENTIAL_TARGET)
+    if not no_clipboard:
+        try:
+            subprocess.run(["clip.exe"], input=token.encode("utf-8"), check=True)
+            typer.echo(
+                f"Stored new scrypt hash in Windows Credential Manager ({DEFAULT_CREDENTIAL_TARGET}) "
+                "and copied the raw bearer token to your clipboard."
+            )
+            typer.echo("Paste it into your password manager, clear your clipboard, and restart the web app.")
+            return
+        except Exception as e:
+            _fail(f"Stored hash in Credential Manager, but failed to copy token to clipboard: {e}")
+    typer.echo(
+        f"Stored new scrypt hash in Windows Credential Manager ({DEFAULT_CREDENTIAL_TARGET}). "
+        "Restart the web app for it to take effect."
+    )
+
+
+@mcp_app.command("revoke-oauth")
+def mcp_revoke_oauth(data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True)):
+    """Revoke ALL OAuth 2.1 grants (deletes signing key and token store; static bearer token is unaffected)."""
+    from arbiter.mcp_oauth import revoke_all_oauth
+
+    removed = revoke_all_oauth(data_dir)
+    if not removed:
+        typer.echo("No OAuth key or store files found.")
+        return
+    for p in removed:
+        typer.echo(f"Removed {p}")
+    typer.echo("Restart the web app (`Arbiter web app` task) to invalidate all outstanding OAuth access tokens.")
+
+
+@mcp_app.command("status")
+def mcp_status(data_dir: Path = typer.Option(DATA_DIR_DEFAULT, "--data-dir", hidden=True)):
+    """Show MCP auth configuration status (never prints secrets)."""
+    from arbiter.mcp_auth import DEFAULT_CREDENTIAL_TARGET, load_static_token_hash
+    from arbiter.mcp_oauth import load_public_url
+
+    has_static = False
+    try:
+        has_static = load_static_token_hash(DEFAULT_CREDENTIAL_TARGET) is not None
+    except ValueError as e:
+        typer.secho(f"Static bearer hash invalid: {e}", fg=typer.colors.RED)
+    typer.echo(f"Static bearer ({DEFAULT_CREDENTIAL_TARGET}): {'configured' if has_static else 'not configured'}")
+    public_url = load_public_url(data_dir)
+    typer.echo(f"OAuth 2.1 (data/public_url.txt): {'enabled' if public_url else 'disabled'}")
+    store_path = Path(data_dir) / "oauth_store.json"
+    if store_path.is_file():
+        data = json.loads(store_path.read_text(encoding="utf-8"))
+        typer.echo(
+            f"OAuth store: {len(data.get('clients', {}))} DCR client(s), "
+            f"{len(data.get('refresh_tokens', {}))} refresh token(s), "
+            f"{len(data.get('revoked_families', []))} revoked family/families"
+        )
+
+
 def _windowless_output() -> None:
     """Under pythonw (the scheduled tasks) there is no console: send output to data/logs/task-<command>.out."""
     import sys

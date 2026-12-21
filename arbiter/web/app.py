@@ -49,6 +49,8 @@ LOOPBACK = ("127.0.0.1", "localhost")
 ALLOWED_HOSTS_FILE = "allowed_hosts.txt"
 # Actions that open Edge on this computer's desktop: refused unless the page was opened on this PC.
 LOCAL_ONLY_PATHS = ("/runs/start", "/login")
+# Machine-to-machine MCP / OAuth endpoints authenticated by bearer/OAuth/client credentials, not cookies.
+MCP_API_PATHS = ("/mcp", "/oauth/token", "/oauth/register")
 LOCAL_ONLY_TEXT = "Only from this PC: this action opens Edge on the computer running the app."
 MAX_UPLOAD_BYTES = 2_000_000
 
@@ -112,6 +114,8 @@ def create_app(
     selectors: dict | None = None,
     allowed_hosts: list[str] | None = None,
     watch_exports: bool = False,
+    mcp_token_hash: str | None = None,
+    oauth_server=None,
 ) -> FastAPI:
     from arbiter.stores.base import load_selectors
 
@@ -141,7 +145,7 @@ def create_app(
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
         """Refuse state-changing requests sent by other websites open in the browser."""
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path not in MCP_API_PATHS:
             if request.url.path in LOCAL_ONLY_PATHS and not is_local(request):
                 return PlainTextResponse(LOCAL_ONLY_TEXT, status_code=403)
             origin = request.headers.get("origin")
@@ -821,5 +825,43 @@ def create_app(
             raise HTTPException(400, "Deleting needs confirmation")
         catalog.delete_product(s, item_id)
         return RedirectResponse("/items", status_code=303)
+
+    # ---- MCP + OAuth 2.1 (dual auth) ------------------------------------------------
+    from arbiter.mcp_auth import load_static_token_hash, parse_scrypt_hash
+    from arbiter.mcp_oauth import (
+        OAuthServer,
+        load_or_create_signing_key,
+        load_public_url,
+        load_static_client,
+    )
+    from arbiter.mcp_server import register_mcp_routes
+
+    if mcp_token_hash is None:
+        parsed_hash = load_static_token_hash()
+    elif mcp_token_hash == "":
+        parsed_hash = None
+    else:
+        parsed_hash = parse_scrypt_hash(mcp_token_hash)
+
+    oauth = oauth_server
+    if oauth is None:
+        public_url = load_public_url(data_dir)
+        if public_url:
+            oauth = OAuthServer(
+                public_url=public_url,
+                signing_key=load_or_create_signing_key(data_dir),
+                store_path=data_dir / "oauth_store.json",
+                static_client=load_static_client(data_dir),
+            )
+
+    register_mcp_routes(
+        app,
+        session_factory=SessionLocal,
+        config_path=config_path,
+        data_dir=data_dir,
+        selectors=sel,
+        static_token_hash=parsed_hash,
+        oauth_server=oauth,
+    )
 
     return app
